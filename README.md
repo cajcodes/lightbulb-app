@@ -43,6 +43,8 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 - Created text captures, attached the sample screenshot, confirmed OCR text is written, searched saved items, opened details, edited, deleted, and confirmed persistence after relaunch.
 - Launched on iPad mini A17 Pro iPadOS 27.0 simulator.
 - Checked the adaptive split layout, sidebar, and Map view. The graph nodes stay inside the visible column in portrait.
+- Physical iPhone 15 Pro Max was visible to Xcode as `ChrisPhone`, but device build stopped at signing because no development team is selected in the project.
+- Physical iPad mini A17 Pro was not visible to Xcode from this session.
 
 ## Run It
 
