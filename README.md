@@ -23,15 +23,26 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 - Detail view with raw content, AI metadata, attachments, edit, and delete
 - Adaptive iPad layout with a relationship graph/canvas
 - App Intent for adding text through Shortcuts/Siri surfaces where available
+- `lightbulb://capture?text=...` URL capture route
 - iOS 27 launch screen key and app icon assets
 
 ## Current Beta Notes
 
 - Foundation Models is present in the iOS 27 SDK, but Apple notes that simulator support can be limited. If the local model is unavailable, Lightbulb shows a fallback state and uses deterministic local enrichment.
 - Private Cloud Compute may not work in simulators according to Apple's iOS/iPadOS 27 beta notes, so this app does not depend on it.
+- iOS 27 beta 1 hit a UIKit proofreading crash while simulator automation typed into editable fields. The app disables Writing Tools on its capture/search/edit text inputs for now.
 - iOS/iPadOS 27 apps built with the latest SDK must include a launch screen. This project includes `UILaunchScreen`.
 - iPad apps built with the iOS 27 SDK should declare all four orientations for continuous resizing. This project does that.
 - Xcode beta is installed at `/Applications/Xcode-beta.app`. The regular Xcode is currently selected globally, so command-line builds should use `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer`.
+- A full Share Sheet extension is not included in this cut. The working system-surface fallbacks are App Intents and the custom URL capture route.
+
+## Verified In Simulator
+
+- Built with Xcode 27 beta build 27A5194q.
+- Launched on iPhone 17 Pro Max iOS 27.0 simulator.
+- Created text captures, attached the sample screenshot, confirmed OCR text is written, searched saved items, opened details, edited, deleted, and confirmed persistence after relaunch.
+- Launched on iPad mini A17 Pro iPadOS 27.0 simulator.
+- Checked the adaptive split layout, sidebar, and Map view. The graph nodes stay inside the visible column in portrait.
 
 ## Run It
 
@@ -64,7 +75,7 @@ On the iPhone 15 Pro Max:
 On the iPad mini A17 Pro:
 
 - Rotate and resize if using Stage Manager.
-- Open the Map tab and confirm relationship lines and nodes stay readable.
+- Open the Map tab and confirm nodes stay readable. Relationship lines appear when saved items have suggested relationships.
 - Open a related item from the graph.
 - Confirm the capture sheet and detail editor use the larger screen cleanly.
 

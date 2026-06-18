@@ -36,7 +36,7 @@ Done means the iPad layout is not a stretched phone screen. It must show saved i
 
 ### System Surfaces
 
-Done means the app exposes an App Intent for system capture surfaces. Share Sheet support is treated as core, but any beta/signing limitation must be documented with a closest working fallback.
+Done means the app exposes at least one working system capture path outside the main UI. This build includes an App Intent and a `lightbulb://capture?text=...` URL route. A Share Sheet extension remains a next cut because it needs a second signed target.
 
 ### Visual Direction
 

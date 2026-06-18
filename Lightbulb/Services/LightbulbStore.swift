@@ -24,6 +24,10 @@ final class LightbulbStore {
         return items.first { $0.id == selectedID } ?? items.first
     }
 
+    func item(id: UUID) -> LightbulbItem? {
+        items.first { $0.id == id }
+    }
+
     var storageSummary: String {
         let attachmentCount = items.reduce(0) { $0 + $1.attachments.count }
         return "\(items.count) lightbulbs, \(attachmentCount) attachments"
@@ -262,7 +266,7 @@ final class LightbulbStore {
     }
 
     private func load() throws {
-        guard fileManager.fileExists(atPath: archiveURL.path()) else {
+        guard fileManager.fileExists(atPath: archiveURL.path(percentEncoded: false)) else {
             items = []
             return
         }

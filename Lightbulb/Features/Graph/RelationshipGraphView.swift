@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RelationshipGraphView: View {
     @Environment(LightbulbStore.self) private var store
+    var onOpenItem: (LightbulbItem) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -23,7 +24,7 @@ struct RelationshipGraphView: View {
                         GraphNodeView(node: node)
                             .position(node.point)
                             .onTapGesture {
-                                store.selectedID = node.item.id
+                                onOpenItem(node.item)
                             }
                     }
                 }
@@ -39,7 +40,11 @@ struct RelationshipGraphView: View {
     private func graphNodes(in size: CGSize) -> [GraphNode] {
         let items = Array(store.items.prefix(10))
         guard !items.isEmpty else { return [] }
-        let radius = max(90, min(size.width, size.height) * 0.34)
+        let horizontalInset: CGFloat = 112
+        let verticalInset: CGFloat = 132
+        let usableWidth = max(140, size.width - horizontalInset * 2)
+        let usableHeight = max(140, size.height - verticalInset * 2)
+        let radius = max(84, min(usableWidth, usableHeight) * 0.38)
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         return items.enumerated().map { index, item in
             let angle = (Double(index) / Double(max(1, items.count))) * Double.pi * 2 - Double.pi / 2
@@ -47,7 +52,11 @@ struct RelationshipGraphView: View {
                 x: center.x + cos(angle) * radius,
                 y: center.y + sin(angle) * radius
             )
-            return GraphNode(id: item.id, item: item, point: point)
+            let clampedPoint = CGPoint(
+                x: min(max(point.x, horizontalInset), max(horizontalInset, size.width - horizontalInset)),
+                y: min(max(point.y, verticalInset), max(verticalInset, size.height - verticalInset))
+            )
+            return GraphNode(id: item.id, item: item, point: clampedPoint)
         }
     }
 

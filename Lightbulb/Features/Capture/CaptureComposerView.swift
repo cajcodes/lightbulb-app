@@ -87,6 +87,7 @@ struct CaptureComposerView: View {
                 .frame(minHeight: 150)
                 .padding(12)
                 .scrollContentBackground(.hidden)
+                .lightbulbTextInputSafety()
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
@@ -103,7 +104,7 @@ struct CaptureComposerView: View {
                 .textContentType(.URL)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.URL)
-                .autocorrectionDisabled()
+                .lightbulbTextInputSafety()
                 .padding(14)
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .accessibilityIdentifier("capture-link-field")

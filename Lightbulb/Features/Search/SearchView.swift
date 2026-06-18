@@ -4,6 +4,7 @@ struct SearchView: View {
     @Environment(LightbulbStore.self) private var store
     @State private var query = ""
     @State private var useMeaningSearch = true
+    var onOpenItem: (LightbulbItem) -> Void = { _ in }
 
     var body: some View {
         ScrollView {
@@ -16,7 +17,7 @@ struct SearchView: View {
 
                 ForEach(results) { item in
                     Button {
-                        store.selectedID = item.id
+                        onOpenItem(item)
                     } label: {
                         LightbulbCard(item: item, compact: true)
                     }
@@ -24,6 +25,7 @@ struct SearchView: View {
                 }
             }
             .padding(18)
+            .padding(.bottom, 96)
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Search")
@@ -36,7 +38,7 @@ struct SearchView: View {
                     .foregroundStyle(.secondary)
                 TextField("I remember something about...", text: $query)
                     .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    .lightbulbTextInputSafety()
                     .accessibilityIdentifier("search-field")
             }
             .padding(14)

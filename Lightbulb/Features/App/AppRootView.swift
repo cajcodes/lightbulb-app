@@ -23,6 +23,7 @@ struct AppRootView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var selectedSection: AppSection = .inbox
     @State private var isShowingCapture = false
+    @State private var compactDetailSelection: CompactDetailSelection?
 
     var body: some View {
         Group {
@@ -42,19 +43,19 @@ struct AppRootView: View {
             } else {
                 TabView(selection: $selectedSection) {
                     NavigationStack {
-                        InboxView(isShowingCapture: $isShowingCapture)
+                        InboxView(isShowingCapture: $isShowingCapture, onOpenItem: openItem)
                     }
                     .tabItem { Label("Inbox", systemImage: AppSection.inbox.symbol) }
                     .tag(AppSection.inbox)
 
                     NavigationStack {
-                        SearchView()
+                        SearchView(onOpenItem: openItem)
                     }
                     .tabItem { Label("Search", systemImage: AppSection.search.symbol) }
                     .tag(AppSection.search)
 
                     NavigationStack {
-                        RelationshipGraphView()
+                        RelationshipGraphView(onOpenItem: openItem)
                     }
                     .tabItem { Label("Map", systemImage: AppSection.map.symbol) }
                     .tag(AppSection.map)
@@ -69,6 +70,24 @@ struct AppRootView: View {
         }
         .sheet(isPresented: $isShowingCapture) {
             CaptureComposerView()
+        }
+        .sheet(item: $compactDetailSelection) { selection in
+            NavigationStack {
+                if let item = store.item(id: selection.id) {
+                    LightbulbDetailView(item: item) {
+                        compactDetailSelection = nil
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") {
+                                compactDetailSelection = nil
+                            }
+                        }
+                    }
+                } else {
+                    EmptyDetailView()
+                }
+            }
         }
         .overlay(alignment: .bottomTrailing) {
             if horizontalSizeClass == .regular {
@@ -91,6 +110,17 @@ struct AppRootView: View {
             AIStatusView()
         }
     }
+
+    private func openItem(_ item: LightbulbItem) {
+        store.selectedID = item.id
+        if horizontalSizeClass != .regular {
+            compactDetailSelection = CompactDetailSelection(id: item.id)
+        }
+    }
+}
+
+private struct CompactDetailSelection: Identifiable {
+    let id: UUID
 }
 
 private struct SidebarView: View {

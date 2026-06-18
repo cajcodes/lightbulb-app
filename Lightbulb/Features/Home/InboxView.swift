@@ -3,6 +3,7 @@ import SwiftUI
 struct InboxView: View {
     @Environment(LightbulbStore.self) private var store
     @Binding var isShowingCapture: Bool
+    var onOpenItem: (LightbulbItem) -> Void = { _ in }
 
     var body: some View {
         ScrollView {
@@ -19,7 +20,7 @@ struct InboxView: View {
 
                 ForEach(store.items) { item in
                     Button {
-                        store.selectedID = item.id
+                        onOpenItem(item)
                     } label: {
                         LightbulbCard(item: item)
                     }
@@ -28,6 +29,7 @@ struct InboxView: View {
                 }
             }
             .padding(18)
+            .padding(.bottom, 96)
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Lightbulb")

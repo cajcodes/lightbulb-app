@@ -21,6 +21,7 @@ Checked before implementation on June 18, 2026.
 - Avoid hard-coded control sizes and custom backgrounds that fight system materials.
 - `@State` has a new macro-backed implementation in Xcode 27. Do not set an initial value at the declaration and then override it in an initializer.
 - `TabView` selection must always point at a visible tab in iOS/iPadOS 27 SDK builds.
+- During simulator UI testing, UIKit proofreading crashed while automated typing hit editable fields. The build disables Writing Tools on the affected text inputs until a later beta proves stable.
 
 ## AI Notes
 

@@ -3,6 +3,7 @@ import SwiftUI
 struct LightbulbDetailView: View {
     @Environment(LightbulbStore.self) private var store
     let item: LightbulbItem
+    var onDeleted: () -> Void = {}
 
     @State private var editableTitle = ""
     @State private var editableRawText = ""
@@ -20,6 +21,7 @@ struct LightbulbDetailView: View {
                 provenanceBlock
             }
             .padding(20)
+            .padding(.bottom, 80)
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Lightbulb")
@@ -44,6 +46,7 @@ struct LightbulbDetailView: View {
         .confirmationDialog("Delete this Lightbulb?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 store.delete(item)
+                onDeleted()
             }
         }
         .task(id: item.id) {
@@ -69,6 +72,7 @@ struct LightbulbDetailView: View {
 
             TextField("Optional title override", text: $editableTitle)
                 .textFieldStyle(.roundedBorder)
+                .lightbulbTextInputSafety()
                 .accessibilityIdentifier("title-override-field")
         }
         .padding(18)
@@ -83,12 +87,14 @@ struct LightbulbDetailView: View {
                 .frame(minHeight: 150)
                 .padding(10)
                 .scrollContentBackground(.hidden)
+                .lightbulbTextInputSafety()
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .accessibilityIdentifier("raw-text-editor")
 
             TextField("Private note about this capture", text: $editableNotes, axis: .vertical)
                 .lineLimit(2...4)
                 .textFieldStyle(.roundedBorder)
+                .lightbulbTextInputSafety()
         }
         .padding(18)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
