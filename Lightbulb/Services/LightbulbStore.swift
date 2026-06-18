@@ -14,6 +14,7 @@ final class LightbulbStore {
 
     @ObservationIgnored private let fileManager: FileManager
     @ObservationIgnored private let enrichmentService = EnrichmentService()
+    @ObservationIgnored private let manualRelationshipReason = "Manually related by you."
 
     init(fileManager: FileManager = .default) {
         self.fileManager = fileManager
@@ -112,6 +113,47 @@ final class LightbulbStore {
         }
     }
 
+    func updateAndReenrichIfNeeded(item: LightbulbItem, shouldReenrich: Bool) async {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        var edited = item
+        edited.updatedAt = .now
+        if shouldReenrich {
+            edited.enrichmentState = .pending
+            edited.enrichmentMessage = "Changes saved. Re-running enrichment."
+        }
+        items[index] = edited
+        do {
+            try save()
+            if shouldReenrich {
+                await enrich(itemID: edited.id)
+            } else {
+                rebuildRelationships()
+            }
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func updateNotes(for item: LightbulbItem, notes: String) async {
+        guard let index = items.firstIndex(where: { $0.id == item.id }),
+              items[index].userNotes != notes else {
+            return
+        }
+        items[index].userNotes = notes
+        items[index].updatedAt = .now
+        items[index].enrichmentState = .pending
+        items[index].enrichmentMessage = "Notes saved. Re-running enrichment."
+        items[index].provenance.append(
+            ProvenanceFact(label: "Notes Updated", value: Date.now.formatted(date: .abbreviated, time: .shortened), inferred: false)
+        )
+        do {
+            try save()
+            await enrich(itemID: item.id)
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
     func delete(_ item: LightbulbItem) {
         for attachment in item.attachments {
             try? fileManager.removeItem(at: attachmentURL(for: attachment))
@@ -152,6 +194,25 @@ final class LightbulbStore {
         items[itemIndex].relationships[relationshipIndex].accepted = false
         items[itemIndex].updatedAt = .now
         try? save()
+    }
+
+    func relate(_ item: LightbulbItem, to target: LightbulbItem) {
+        guard item.id != target.id,
+              let itemIndex = items.firstIndex(where: { $0.id == item.id }),
+              let targetIndex = items.firstIndex(where: { $0.id == target.id }) else {
+            return
+        }
+
+        upsertManualRelationship(from: itemIndex, to: target)
+        upsertManualRelationship(from: targetIndex, to: items[itemIndex])
+        items[itemIndex].updatedAt = .now
+        items[targetIndex].updatedAt = .now
+
+        do {
+            try save()
+        } catch {
+            lastError = error.localizedDescription
+        }
     }
 
     func filteredItems(for query: String, meaning: Bool) -> [LightbulbItem] {
@@ -212,8 +273,13 @@ final class LightbulbStore {
         for index in rebuilt.indices {
             let old = rebuilt[index].relationships
             let suggestions = enrichmentService.relationshipSuggestions(for: rebuilt[index], among: rebuilt)
-            rebuilt[index].relationships = suggestions.map { suggestion in
+            var next = suggestions.map { suggestion in
                 if let existing = old.first(where: { $0.targetID == suggestion.targetID }) {
+                    if existing.accepted, existing.reason == manualRelationshipReason {
+                        var kept = existing
+                        kept.targetTitle = suggestion.targetTitle
+                        return kept
+                    }
                     var kept = suggestion
                     kept.id = existing.id
                     kept.accepted = existing.accepted
@@ -222,8 +288,36 @@ final class LightbulbStore {
                 }
                 return suggestion
             }
+            let existingTargetIDs = Set(next.map(\.targetID))
+            let acceptedManual = old.filter { relationship in
+                relationship.accepted &&
+                relationship.reason == manualRelationshipReason &&
+                !existingTargetIDs.contains(relationship.targetID)
+            }
+            next.append(contentsOf: acceptedManual)
+            rebuilt[index].relationships = next
         }
         items = rebuilt
+    }
+
+    private func upsertManualRelationship(from itemIndex: Int, to target: LightbulbItem) {
+        if let relationshipIndex = items[itemIndex].relationships.firstIndex(where: { $0.targetID == target.id }) {
+            items[itemIndex].relationships[relationshipIndex].targetTitle = target.displayTitle
+            items[itemIndex].relationships[relationshipIndex].reason = manualRelationshipReason
+            items[itemIndex].relationships[relationshipIndex].strength = 1
+            items[itemIndex].relationships[relationshipIndex].accepted = true
+            items[itemIndex].relationships[relationshipIndex].dismissed = false
+        } else {
+            items[itemIndex].relationships.append(
+                RelationshipSuggestion(
+                    targetID: target.id,
+                    targetTitle: target.displayTitle,
+                    reason: manualRelationshipReason,
+                    strength: 1,
+                    accepted: true
+                )
+            )
+        }
     }
 
     private func persist(_ draftAttachments: [DraftAttachment]) async throws -> [LightbulbAttachment] {

@@ -49,24 +49,33 @@ struct EnrichmentService: Sendable {
     }
 
     func makeLocalDraft(for item: LightbulbItem, allItems: [LightbulbItem], statusMessage: String) -> EnrichmentDraft {
-        let text = [item.rawText, item.linkURL?.absoluteString ?? "", item.attachments.map(\.ocrText).joined(separator: " ")]
+        let notes = item.userNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawText = item.rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attachmentText = item.attachments.map(\.ocrText).joined(separator: " ")
+        let text = [notes, rawText, item.linkURL?.absoluteString ?? "", attachmentText]
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let tokens = keywords(from: text)
+        let tokens = Array(NSOrderedSet(array: keywords(from: notes) + keywords(from: text))) as? [String] ?? keywords(from: text)
         let host = item.linkURL?.host()
         let title: String
         if let host, !host.isEmpty {
             title = host.replacingOccurrences(of: "www.", with: "")
-        } else if !item.attachments.isEmpty && item.rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        } else if !item.attachments.isEmpty && rawText.isEmpty {
             title = item.attachments.first?.originalName.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: ".png", with: "") ?? "Captured attachment"
         } else {
-            title = text.split(separator: " ").prefix(6).joined(separator: " ").capitalized
+            let titleSource = rawText.isEmpty ? text : rawText
+            title = titleSource.split(separator: " ").prefix(6).joined(separator: " ").capitalized
         }
 
-        let summaryBase = text.isEmpty ? "An attachment-first capture saved for later review." : text
-        let summary = summarize(summaryBase)
+        let summary: String
+        if !notes.isEmpty && !rawText.isEmpty {
+            summary = "\(summarize(rawText)) Notes: \(summarize(notes))"
+        } else {
+            let summaryBase = text.isEmpty ? "An attachment-first capture saved for later review." : text
+            summary = summarize(summaryBase)
+        }
         let topics = inferTopics(from: tokens, text: text)
-        let entities = extractEntities(from: [item.rawText, item.attachments.map(\.ocrText).joined(separator: " ")].joined(separator: " "))
+        let entities = extractEntities(from: [item.rawText, item.userNotes, attachmentText].joined(separator: " "))
         let tags = Array(tokens.prefix(8)).sorted()
 
         return EnrichmentDraft(
@@ -152,6 +161,9 @@ struct EnrichmentService: Sendable {
         return """
         Raw text:
         \(item.rawText)
+
+        Additional notes:
+        \(item.userNotes.isEmpty ? "none" : item.userNotes)
 
         Link:
         \(item.linkURL?.absoluteString ?? "none")

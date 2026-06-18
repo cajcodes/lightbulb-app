@@ -8,12 +8,16 @@ struct LightbulbDetailView: View {
     @State private var editableTitle = ""
     @State private var editableRawText = ""
     @State private var editableNotes = ""
+    @State private var relationshipQuery = ""
+    @State private var notesSaveState: NotesSaveState = .idle
+    @State private var seededNotesItemID: UUID?
     @State private var isConfirmingDelete = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 titleBlock
+                notesBlock
                 rawEditor
                 metadataBlock
                 attachmentBlock
@@ -53,6 +57,12 @@ struct LightbulbDetailView: View {
             editableTitle = item.userTitle
             editableRawText = item.rawText
             editableNotes = item.userNotes
+            relationshipQuery = ""
+            notesSaveState = .idle
+            seededNotesItemID = item.id
+        }
+        .task(id: editableNotes) {
+            await autosaveNotes()
         }
     }
 
@@ -90,11 +100,36 @@ struct LightbulbDetailView: View {
                 .lightbulbTextInputSafety()
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .accessibilityIdentifier("raw-text-editor")
+        }
+        .padding(18)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
 
-            TextField("Private note about this capture", text: $editableNotes, axis: .vertical)
-                .lineLimit(2...4)
-                .textFieldStyle(.roundedBorder)
+    private var notesBlock: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Add Notes", systemImage: "square.and.pencil")
+                    .font(.title3.weight(.bold))
+                Spacer()
+                NotesSaveStatusView(state: notesSaveState)
+            }
+
+            TextEditor(text: $editableNotes)
+                .frame(minHeight: 132)
+                .padding(10)
+                .scrollContentBackground(.hidden)
                 .lightbulbTextInputSafety()
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(alignment: .topLeading) {
+                    if editableNotes.isEmpty {
+                        Text("Add notes")
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 18)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .accessibilityIdentifier("additional-notes-editor")
         }
         .padding(18)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -167,6 +202,8 @@ struct LightbulbDetailView: View {
             Label("Related Ideas", systemImage: "point.3.connected.trianglepath.dotted")
                 .font(.headline)
 
+            manualRelationshipSearch
+
             let visible = item.relationships.filter { !$0.dismissed }
             if visible.isEmpty {
                 Text("No strong relationships yet.")
@@ -202,6 +239,48 @@ struct LightbulbDetailView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
+    private var manualRelationshipSearch: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("Search lightbulbs to relate", text: $relationshipQuery)
+                    .textInputAutocapitalization(.never)
+                    .lightbulbTextInputSafety()
+                    .accessibilityIdentifier("relationship-search-field")
+            }
+            .padding(12)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            ForEach(relationshipResults) { candidate in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(candidate.displayTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Text(candidate.generatedSummary.isEmpty ? candidate.rawText : candidate.generatedSummary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    let linked = isRelated(candidate)
+                    Button {
+                        store.relate(item, to: candidate)
+                        relationshipQuery = ""
+                    } label: {
+                        Label(linked ? "Related" : "Relate", systemImage: linked ? "checkmark.circle.fill" : "link.badge.plus")
+                    }
+                    .font(.caption.weight(.medium))
+                    .disabled(linked)
+                    .accessibilityIdentifier("relate-\(candidate.id.uuidString)")
+                }
+                .padding(12)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+    }
+
     private var provenanceBlock: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Provenance", systemImage: "lock.doc")
@@ -231,7 +310,75 @@ struct LightbulbDetailView: View {
         edited.userTitle = editableTitle
         edited.rawText = editableRawText
         edited.userNotes = editableNotes
-        store.update(item: edited)
+        let shouldReenrich = editableRawText != item.rawText || editableNotes != item.userNotes
+        Task {
+            await store.updateAndReenrichIfNeeded(item: edited, shouldReenrich: shouldReenrich)
+        }
+    }
+
+    private var relationshipResults: [LightbulbItem] {
+        let trimmed = relationshipQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return Array(
+            store.filteredItems(for: trimmed, meaning: true)
+                .filter { $0.id != item.id }
+                .prefix(5)
+        )
+    }
+
+    private func isRelated(_ candidate: LightbulbItem) -> Bool {
+        item.relationships.contains { relationship in
+            relationship.targetID == candidate.id && !relationship.dismissed
+        }
+    }
+
+    private func autosaveNotes() async {
+        guard seededNotesItemID == item.id,
+              editableNotes != item.userNotes else {
+            return
+        }
+        notesSaveState = .saving
+        do {
+            try await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled, seededNotesItemID == item.id else { return }
+            await store.updateNotes(for: item, notes: editableNotes)
+            guard !Task.isCancelled else { return }
+            notesSaveState = .saved
+        } catch is CancellationError {
+            return
+        } catch {
+            notesSaveState = .failed(error.localizedDescription)
+        }
+    }
+}
+
+private enum NotesSaveState: Equatable {
+    case idle
+    case saving
+    case saved
+    case failed(String)
+}
+
+private struct NotesSaveStatusView: View {
+    let state: NotesSaveState
+
+    var body: some View {
+        switch state {
+        case .idle:
+            EmptyView()
+        case .saving:
+            Label("Re-enriching", systemImage: "sparkles")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.orange)
+        case .saved:
+            Label("Saved", systemImage: "checkmark.circle")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.green)
+        case .failed:
+            Label("Not saved", systemImage: "exclamationmark.triangle")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.red)
+        }
     }
 }
 

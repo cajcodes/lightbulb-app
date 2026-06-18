@@ -8,8 +8,9 @@ struct CaptureComposerView: View {
     @State private var text = ""
     @State private var linkText = ""
     @State private var attachments: [DraftAttachment] = []
-    @State private var photoItem: PhotosPickerItem?
+    @State private var photoItems: [PhotosPickerItem] = []
     @State private var isShowingFileImporter = false
+    @State private var isLoadingPhotos = false
     @State private var isSaving = false
     @State private var errorText: String?
 
@@ -50,9 +51,9 @@ struct CaptureComposerView: View {
             .fileImporter(isPresented: $isShowingFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                 handleFileImport(result)
             }
-            .onChange(of: photoItem) { _, newItem in
-                guard let newItem else { return }
-                Task { await loadPhoto(newItem) }
+            .onChange(of: photoItems) { _, newItems in
+                guard !newItems.isEmpty else { return }
+                Task { await loadPhotos(newItems) }
             }
         }
         .presentationDetents([.large])
@@ -117,28 +118,26 @@ struct CaptureComposerView: View {
                 Text("Attachments")
                     .font(.headline)
                 Spacer()
-                Menu {
-                    PhotosPicker(selection: $photoItem, matching: .images) {
-                        Label("Photo or Screenshot", systemImage: "photo")
+                HStack(spacing: 10) {
+                    PhotosPicker(selection: $photoItems, maxSelectionCount: 10, matching: .images) {
+                        Label("Photos", systemImage: "photo.on.rectangle")
                     }
+                    .buttonStyle(.bordered)
+                    .disabled(isLoadingPhotos)
+                    .accessibilityIdentifier("photo-attachment-button")
+
                     Button {
                         isShowingFileImporter = true
                     } label: {
                         Label("File", systemImage: "doc.badge.plus")
                     }
-                    Button {
-                        attachments.append(store.makeSampleAttachment())
-                    } label: {
-                        Label("Sample Screenshot", systemImage: "text.viewfinder")
-                    }
-                } label: {
-                    Label("Attach", systemImage: "paperclip")
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("file-attachment-button")
                 }
-                .accessibilityIdentifier("paperclip-menu-button")
             }
 
             if attachments.isEmpty {
-                ContentUnavailableView("No Attachments Yet", systemImage: "paperclip", description: Text("Use the paperclip to add a photo, file, or simulator sample screenshot."))
+                ContentUnavailableView("No Attachments Yet", systemImage: "paperclip", description: Text("Add a photo or file."))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
             } else {
@@ -207,22 +206,34 @@ struct CaptureComposerView: View {
         dismiss()
     }
 
-    private func loadPhoto(_ item: PhotosPickerItem) async {
-        do {
-            if let data = try await item.loadTransferable(type: Data.self) {
+    private func loadPhotos(_ items: [PhotosPickerItem]) async {
+        isLoadingPhotos = true
+        errorText = nil
+        defer {
+            isLoadingPhotos = false
+            photoItems = []
+        }
+
+        for item in items {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else {
+                    errorText = "Photo could not be loaded."
+                    continue
+                }
+                let type = item.supportedContentTypes.first { $0.conforms(to: .image) } ?? .jpeg
+                let ext = type.preferredFilenameExtension ?? "jpg"
                 attachments.append(
                     DraftAttachment(
                         kind: .image,
-                        originalName: "photo-\(attachments.count + 1).jpg",
-                        mimeType: "image/jpeg",
+                        originalName: "photo-\(attachments.count + 1).\(ext)",
+                        mimeType: type.preferredMIMEType ?? "image/jpeg",
                         data: data
                     )
                 )
+            } catch {
+                errorText = error.localizedDescription
             }
-        } catch {
-            errorText = error.localizedDescription
         }
-        photoItem = nil
     }
 
     private func handleFileImport(_ result: Result<[URL], Error>) {
