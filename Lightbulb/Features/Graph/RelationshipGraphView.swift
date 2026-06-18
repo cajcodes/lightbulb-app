@@ -1,0 +1,106 @@
+import SwiftUI
+
+struct RelationshipGraphView: View {
+    @Environment(LightbulbStore.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Idea Map")
+                .font(.largeTitle.bold())
+                .padding(.horizontal, 18)
+                .padding(.top, 18)
+            Text("A spatial pass over saved captures. Stronger suggested relationships draw brighter lines.")
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 18)
+
+            GeometryReader { proxy in
+                let nodes = graphNodes(in: proxy.size)
+                ZStack {
+                    Canvas { context, size in
+                        drawConnections(context: context, nodes: nodes)
+                    }
+                    ForEach(nodes) { node in
+                        GraphNodeView(node: node)
+                            .position(node.point)
+                            .onTapGesture {
+                                store.selectedID = node.item.id
+                            }
+                    }
+                }
+                .padding(8)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .padding(18)
+            }
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("Map")
+    }
+
+    private func graphNodes(in size: CGSize) -> [GraphNode] {
+        let items = Array(store.items.prefix(10))
+        guard !items.isEmpty else { return [] }
+        let radius = max(90, min(size.width, size.height) * 0.34)
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        return items.enumerated().map { index, item in
+            let angle = (Double(index) / Double(max(1, items.count))) * Double.pi * 2 - Double.pi / 2
+            let point = CGPoint(
+                x: center.x + cos(angle) * radius,
+                y: center.y + sin(angle) * radius
+            )
+            return GraphNode(id: item.id, item: item, point: point)
+        }
+    }
+
+    private func drawConnections(context: GraphicsContext, nodes: [GraphNode]) {
+        let lookup = Dictionary(uniqueKeysWithValues: nodes.map { ($0.item.id, $0) })
+        for node in nodes {
+            for relationship in node.item.relationships where !relationship.dismissed {
+                guard let target = lookup[relationship.targetID] else { continue }
+                var path = Path()
+                path.move(to: node.point)
+                path.addLine(to: target.point)
+                let alpha = min(0.85, max(0.18, relationship.strength))
+                context.stroke(
+                    path,
+                    with: .color(.orange.opacity(alpha)),
+                    style: StrokeStyle(lineWidth: 2 + relationship.strength * 4, lineCap: .round)
+                )
+            }
+        }
+    }
+}
+
+private struct GraphNode: Identifiable {
+    let id: UUID
+    let item: LightbulbItem
+    let point: CGPoint
+}
+
+private struct GraphNodeView: View {
+    let node: GraphNode
+
+    var body: some View {
+        VStack(spacing: 7) {
+            ZStack {
+                Circle()
+                    .fill(.orange.gradient)
+                    .shadow(color: .orange.opacity(0.28), radius: 16)
+                Image(systemName: node.item.hasAttachment ? "paperclip" : "lightbulb.fill")
+                    .foregroundStyle(.white)
+                    .font(.headline)
+            }
+            .frame(width: 56, height: 56)
+
+            Text(node.item.displayTitle)
+                .font(.caption.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .frame(width: 126)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(node.item.displayTitle)
+    }
+}

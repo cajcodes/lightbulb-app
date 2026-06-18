@@ -1,0 +1,304 @@
+import SwiftUI
+
+struct LightbulbDetailView: View {
+    @Environment(LightbulbStore.self) private var store
+    let item: LightbulbItem
+
+    @State private var editableTitle = ""
+    @State private var editableRawText = ""
+    @State private var editableNotes = ""
+    @State private var isConfirmingDelete = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                titleBlock
+                rawEditor
+                metadataBlock
+                attachmentBlock
+                relationshipBlock
+                provenanceBlock
+            }
+            .padding(20)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("Lightbulb")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    saveEdits()
+                } label: {
+                    Label("Save Edits", systemImage: "checkmark")
+                }
+                .accessibilityIdentifier("save-edits-button")
+
+                Button(role: .destructive) {
+                    isConfirmingDelete = true
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+                .accessibilityIdentifier("delete-lightbulb-button")
+            }
+        }
+        .confirmationDialog("Delete this Lightbulb?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                store.delete(item)
+            }
+        }
+        .task(id: item.id) {
+            editableTitle = item.userTitle
+            editableRawText = item.rawText
+            editableNotes = item.userNotes
+        }
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(item.displayTitle)
+                        .font(.largeTitle.bold())
+                    Text(item.createdAt.formatted(date: .abbreviated, time: .shortened))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                StatusPill(item: item)
+            }
+
+            TextField("Optional title override", text: $editableTitle)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("title-override-field")
+        }
+        .padding(18)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private var rawEditor: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Raw Capture", systemImage: "doc.text")
+                .font(.headline)
+            TextEditor(text: $editableRawText)
+                .frame(minHeight: 150)
+                .padding(10)
+                .scrollContentBackground(.hidden)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .accessibilityIdentifier("raw-text-editor")
+
+            TextField("Private note about this capture", text: $editableNotes, axis: .vertical)
+                .lineLimit(2...4)
+                .textFieldStyle(.roundedBorder)
+        }
+        .padding(18)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private var metadataBlock: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Enrichment", systemImage: "sparkles")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    Task { await store.retryEnrichment(for: item) }
+                } label: {
+                    Label("Retry", systemImage: "arrow.clockwise")
+                }
+                .font(.subheadline)
+            }
+
+            Text(item.enrichmentMessage)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            if !item.generatedSummary.isEmpty {
+                Text(item.generatedSummary)
+                    .font(.body)
+            }
+
+            if !item.allTags.isEmpty {
+                TagCloud(tags: item.allTags)
+            }
+
+            if !item.extractedEntities.isEmpty {
+                LabeledMetadata(title: "Entities", values: item.extractedEntities)
+            }
+
+            if !item.suggestedTopics.isEmpty {
+                LabeledMetadata(title: "Topics", values: item.suggestedTopics)
+            }
+
+            if let linkURL = item.linkURL {
+                Link(linkURL.absoluteString, destination: linkURL)
+                    .font(.callout)
+            }
+        }
+        .padding(18)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private var attachmentBlock: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Attachments", systemImage: "paperclip")
+                .font(.headline)
+
+            if item.attachments.isEmpty {
+                Text("No attachments on this Lightbulb.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(item.attachments) { attachment in
+                    AttachmentRow(item: item, attachment: attachment)
+                }
+            }
+        }
+        .padding(18)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private var relationshipBlock: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Related Ideas", systemImage: "point.3.connected.trianglepath.dotted")
+                .font(.headline)
+
+            let visible = item.relationships.filter { !$0.dismissed }
+            if visible.isEmpty {
+                Text("No strong relationships yet.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(visible) { relationship in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(relationship.targetTitle)
+                            .font(.headline)
+                        Text(relationship.reason)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        HStack {
+                            Button {
+                                store.acceptRelationship(relationship, for: item)
+                            } label: {
+                                Label(relationship.accepted ? "Connected" : "Connect", systemImage: relationship.accepted ? "checkmark.circle.fill" : "link")
+                            }
+                            Button {
+                                store.dismissRelationship(relationship, for: item)
+                            } label: {
+                                Label("Dismiss", systemImage: "xmark.circle")
+                            }
+                        }
+                        .font(.caption.weight(.medium))
+                    }
+                    .padding(12)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+            }
+        }
+        .padding(18)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private var provenanceBlock: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Provenance", systemImage: "lock.doc")
+                .font(.headline)
+            ForEach(item.provenance) { fact in
+                HStack(alignment: .top) {
+                    Text(fact.label)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(fact.value)
+                        .multilineTextAlignment(.trailing)
+                    if fact.inferred {
+                        Image(systemName: "sparkles")
+                            .foregroundStyle(.orange)
+                            .accessibilityLabel("Inferred")
+                    }
+                }
+                .font(.subheadline)
+            }
+        }
+        .padding(18)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private func saveEdits() {
+        var edited = item
+        edited.userTitle = editableTitle
+        edited.rawText = editableRawText
+        edited.userNotes = editableNotes
+        store.update(item: edited)
+    }
+}
+
+private struct StatusPill: View {
+    let item: LightbulbItem
+
+    var body: some View {
+        Text(item.enrichmentState.label)
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.thinMaterial, in: Capsule())
+    }
+}
+
+private struct LabeledMetadata: View {
+    let title: String
+    let values: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+            TagCloud(tags: values)
+        }
+    }
+}
+
+private struct AttachmentRow: View {
+    @Environment(LightbulbStore.self) private var store
+    let item: LightbulbItem
+    let attachment: LightbulbAttachment
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                if attachment.kind == .image || attachment.kind == .screenshot {
+                    AsyncImage(url: store.attachmentURL(for: attachment)) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().scaledToFill()
+                        default:
+                            Image(systemName: "photo").resizable().scaledToFit().padding(12)
+                        }
+                    }
+                    .frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                } else {
+                    Image(systemName: "doc")
+                        .font(.title2)
+                        .frame(width: 64, height: 64)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(attachment.originalName)
+                        .font(.headline)
+                    Text("\(attachment.kind.label) - \(attachment.byteCount / 1024) KB")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if !attachment.ocrText.isEmpty {
+                Text("OCR")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(attachment.ocrText)
+                    .font(.callout)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(12)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
