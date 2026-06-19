@@ -21,13 +21,25 @@ Checked before implementation on June 18, 2026.
 - Avoid hard-coded control sizes and custom backgrounds that fight system materials.
 - `@State` has a new macro-backed implementation in Xcode 27. Do not set an initial value at the declaration and then override it in an initializer.
 - `TabView` selection must always point at a visible tab in iOS/iPadOS 27 SDK builds.
+- `@FocusState`, keyboard toolbar items, and explicit drag focus resets are used together for Search so the keyboard cannot permanently cover bottom navigation.
 - During simulator UI testing, UIKit proofreading crashed while automated typing hit editable fields. The build disables Writing Tools on the affected text inputs until a later beta proves stable.
+- The installed PhotosUI SwiftUI overlay includes `View.photosPicker(isPresented:selection:maxSelectionCount:matching:)`, which keeps the visible attachment control as a normal icon button while presenting the system picker.
+
+## Capture And Extension Notes
+
+- Share extensions use `NSExtensionPointIdentifier` value `com.apple.share-services`.
+- The Share Extension activation dictionary supports separate limits for text, web URLs, images, and files.
+- The main app refreshes the shared app-group archive when the scene becomes active so extension-written captures appear without force quitting.
+- The Share Extension archive structs preserve tag catalogues and item tag IDs when rewriting the shared JSON file.
+- Direct camera capture uses `UIImagePickerController.SourceType.camera`, guarded by `UIImagePickerController.isSourceTypeAvailable(_:)`.
+- Camera access needs `NSCameraUsageDescription` in the app Info.plist.
 
 ## AI Notes
 
 - `FoundationModels.framework` is present in the local iOS 27 SDK.
 - `SystemLanguageModel.default`, `SystemLanguageModel.isAvailable`, `SystemLanguageModel.availability`, and `LanguageModelSession.respond(to:)` are present in the local SDK interface.
 - Apple's beta notes warn that Private Cloud Compute may not work in simulators, so simulator testing must show graceful fallback.
+- Enrichment prompts include a small existing tag catalogue. The local fallback also resolves normalized and alias-equivalent tag names such as `shopping list` into an existing `groceries` tag.
 
 ## Liquid Glass Notes
 

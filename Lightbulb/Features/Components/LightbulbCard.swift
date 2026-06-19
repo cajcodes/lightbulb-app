@@ -35,6 +35,11 @@ struct LightbulbCard: View {
                 Label(item.enrichmentState.label, systemImage: statusSymbol)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(statusColor)
+                if item.isArchived {
+                    Label(item.isCompleted ? "Completed" : "Archived", systemImage: item.isCompleted ? "checkmark.circle" : "archivebox")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Text(item.createdAt, style: .relative)
                     .font(.caption)

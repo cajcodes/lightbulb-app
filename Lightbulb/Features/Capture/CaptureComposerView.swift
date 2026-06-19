@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct CaptureComposerView: View {
@@ -9,31 +10,40 @@ struct CaptureComposerView: View {
     @State private var linkText = ""
     @State private var attachments: [DraftAttachment] = []
     @State private var photoItems: [PhotosPickerItem] = []
+    @State private var isShowingPhotosPicker = false
+    @State private var isShowingCamera = false
     @State private var isShowingFileImporter = false
     @State private var isLoadingPhotos = false
+    @State private var isImportingFiles = false
     @State private var isSaving = false
     @State private var errorText: String?
+    @FocusState private var isCaptureFocused: Bool
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    hero
+                VStack(alignment: .leading, spacing: 16) {
                     captureFields
-                    attachmentSection
-                    aiNote
+                    attachmentList
                 }
-                .padding(20)
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 118)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(background)
             .navigationTitle("New Lightbulb")
             .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                attachmentToolbar
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
                         dismiss()
                     }
                 }
+
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         Task { await save() }
@@ -47,48 +57,44 @@ struct CaptureComposerView: View {
                     .disabled(!canSave || isSaving)
                     .accessibilityIdentifier("save-capture-button")
                 }
+
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        isCaptureFocused = false
+                    }
+                }
             }
             .fileImporter(isPresented: $isShowingFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                handleFileImport(result)
+                Task { await handleFileImport(result) }
+            }
+            .photosPicker(isPresented: $isShowingPhotosPicker, selection: $photoItems, maxSelectionCount: 10, matching: .images)
+            .sheet(isPresented: $isShowingCamera) {
+                CameraCaptureView { data in
+                    addCameraCapture(data)
+                }
+                .ignoresSafeArea()
             }
             .onChange(of: photoItems) { _, newItems in
                 guard !newItems.isEmpty else { return }
                 Task { await loadPhotos(newItems) }
             }
+            .task {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                isCaptureFocused = true
+            }
         }
         .presentationDetents([.large])
     }
 
-    private var hero: some View {
-        HStack(spacing: 16) {
-            Image("HeroGlow")
-                .resizable()
-                .scaledToFill()
-                .frame(width: 86, height: 86)
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Throw it in.")
-                    .font(.title2.weight(.bold))
-                Text("Lightbulb saves the raw capture first, then quietly makes it easier to find.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-    }
-
     private var captureFields: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Capture")
-                .font(.headline)
+        VStack(alignment: .leading, spacing: 10) {
             TextEditor(text: $text)
-                .frame(minHeight: 150)
+                .frame(minHeight: 230)
                 .padding(12)
                 .scrollContentBackground(.hidden)
                 .lightbulbTextInputSafety()
+                .focused($isCaptureFocused)
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
@@ -101,45 +107,38 @@ struct CaptureComposerView: View {
                 }
                 .accessibilityIdentifier("capture-text-editor")
 
-            TextField("Optional link", text: $linkText)
-                .textContentType(.URL)
-                .textInputAutocapitalization(.never)
-                .keyboardType(.URL)
-                .lightbulbTextInputSafety()
-                .padding(14)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .accessibilityIdentifier("capture-link-field")
+            HStack(spacing: 10) {
+                Image(systemName: "link")
+                    .foregroundStyle(.secondary)
+                TextField("Optional link", text: $linkText)
+                    .textContentType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    .lightbulbTextInputSafety()
+                    .accessibilityIdentifier("capture-link-field")
+            }
+            .padding(12)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         }
     }
 
-    private var attachmentSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+    private var attachmentList: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Attachments")
                     .font(.headline)
                 Spacer()
-                HStack(spacing: 10) {
-                    PhotosPicker(selection: $photoItems, maxSelectionCount: 10, matching: .images) {
-                        Label("Photos", systemImage: "photo.on.rectangle")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(isLoadingPhotos)
-                    .accessibilityIdentifier("photo-attachment-button")
-
-                    Button {
-                        isShowingFileImporter = true
-                    } label: {
-                        Label("File", systemImage: "doc.badge.plus")
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("file-attachment-button")
-                }
+                attachmentCountView
             }
 
             if attachments.isEmpty {
-                ContentUnavailableView("No Attachments Yet", systemImage: "paperclip", description: Text("Add a photo or file."))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                HStack(spacing: 8) {
+                    Image(systemName: "paperclip")
+                    Text("No attachments yet")
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 4)
             } else {
                 ForEach(attachments) { attachment in
                     HStack(spacing: 12) {
@@ -175,12 +174,56 @@ struct CaptureComposerView: View {
         }
     }
 
-    private var aiNote: some View {
-        Label("AI never blocks saving. If Foundation Models is unavailable in this beta run, Lightbulb uses a visible local fallback.", systemImage: "lock.shield")
-            .font(.footnote)
+    private var attachmentToolbar: some View {
+        HStack(spacing: 14) {
+            attachmentAction(symbol: "photo.on.rectangle", label: "Add Photos", identifier: "photo-attachment-button", isDisabled: isLoadingPhotos) {
+                isShowingPhotosPicker = true
+            }
+
+            attachmentAction(symbol: "camera", label: "Take Photo", identifier: "camera-attachment-button") {
+                openCamera()
+            }
+
+            attachmentAction(symbol: "doc.badge.plus", label: "Add File", identifier: "file-attachment-button", isDisabled: isImportingFiles) {
+                isShowingFileImporter = true
+            }
+
+            Spacer()
+
+            if isLoadingPhotos || isImportingFiles {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("Adding attachment")
+            } else {
+                attachmentCountView
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(.regularMaterial)
+    }
+
+    private var attachmentCountView: some View {
+        Label("\(attachments.count)", systemImage: attachments.isEmpty ? "paperclip" : "paperclip.circle.fill")
+            .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
-            .padding(14)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .accessibilityLabel("\(attachments.count) attachments")
+    }
+
+    private func attachmentAction(
+        symbol: String,
+        label: String,
+        identifier: String,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            AttachmentIcon(symbol: symbol)
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 
     private var background: some View {
@@ -202,8 +245,12 @@ struct CaptureComposerView: View {
         isSaving = true
         defer { isSaving = false }
         let link = normalizedURL(from: linkText)
-        await store.capture(text: text, link: link, draftAttachments: attachments)
-        dismiss()
+        do {
+            try await store.capture(text: text, link: link, draftAttachments: attachments)
+            dismiss()
+        } catch {
+            errorText = "Could not save. \(error.localizedDescription)"
+        }
     }
 
     private func loadPhotos(_ items: [PhotosPickerItem]) async {
@@ -236,28 +283,59 @@ struct CaptureComposerView: View {
         }
     }
 
-    private func handleFileImport(_ result: Result<[URL], Error>) {
+    private func openCamera() {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            errorText = "Camera is unavailable in the simulator. It will open on your iPhone and iPad."
+            return
+        }
+        errorText = nil
+        isShowingCamera = true
+    }
+
+    private func addCameraCapture(_ data: Data) {
+        attachments.append(
+            DraftAttachment(
+                kind: .image,
+                originalName: "camera-\(attachments.count + 1).jpg",
+                mimeType: "image/jpeg",
+                data: data
+            )
+        )
+    }
+
+    private func handleFileImport(_ result: Result<[URL], Error>) async {
+        isImportingFiles = true
+        errorText = nil
+        defer {
+            isImportingFiles = false
+        }
+
         do {
+            var imported: [DraftAttachment] = []
             for url in try result.get() {
-                let isScoped = url.startAccessingSecurityScopedResource()
-                defer {
-                    if isScoped {
-                        url.stopAccessingSecurityScopedResource()
+                let attachment = try await Task.detached(priority: .userInitiated) {
+                    let isScoped = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if isScoped {
+                            url.stopAccessingSecurityScopedResource()
+                        }
                     }
-                }
-                let data = try Data(contentsOf: url)
-                let type = UTType(filenameExtension: url.pathExtension)
-                attachments.append(
-                    DraftAttachment(
+                    let data = try Data(contentsOf: url)
+                    let type = UTType(filenameExtension: url.pathExtension)
+                    return DraftAttachment(
                         kind: type?.conforms(to: .image) == true ? .image : .file,
                         originalName: url.lastPathComponent,
                         mimeType: type?.preferredMIMEType ?? "application/octet-stream",
                         data: data
                     )
-                )
+                }.value
+                imported.append(attachment)
             }
+            attachments.append(contentsOf: imported)
         } catch {
-            errorText = error.localizedDescription
+            if (error as NSError).code != NSUserCancelledError {
+                errorText = error.localizedDescription
+            }
         }
     }
 
@@ -268,5 +346,63 @@ struct CaptureComposerView: View {
             return url
         }
         return URL(string: "https://\(trimmed)")
+    }
+}
+
+private struct AttachmentIcon: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(.orange)
+            .frame(width: 44, height: 44)
+            .background(.thinMaterial, in: Circle())
+            .overlay {
+                Circle()
+                    .stroke(.white.opacity(0.18), lineWidth: 1)
+            }
+            .contentShape(Circle())
+    }
+}
+
+private struct CameraCaptureView: UIViewControllerRepresentable {
+    @Environment(\.dismiss) private var dismiss
+    let onCapture: (Data) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onCapture: onCapture, dismiss: dismiss)
+    }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.cameraCaptureMode = .photo
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
+        let onCapture: (Data) -> Void
+        let dismiss: DismissAction
+
+        init(onCapture: @escaping (Data) -> Void, dismiss: DismissAction) {
+            self.onCapture = onCapture
+            self.dismiss = dismiss
+        }
+
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let image = info[.originalImage] as? UIImage,
+               let data = image.jpegData(compressionQuality: 0.88) {
+                onCapture(data)
+            }
+            dismiss()
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            dismiss()
+        }
     }
 }

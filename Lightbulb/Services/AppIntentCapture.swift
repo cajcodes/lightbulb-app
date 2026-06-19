@@ -13,7 +13,7 @@ struct AddLightbulbIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         let store = LightbulbStore()
         await store.bootstrap()
-        await store.capture(text: text, link: nil, draftAttachments: [], sourceApp: "App Intent")
+        try await store.capture(text: text, link: nil, draftAttachments: [], sourceApp: "App Intent")
         return .result()
     }
 }

@@ -1,8 +1,11 @@
+import QuickLook
 import SwiftUI
 
 struct LightbulbDetailView: View {
     @Environment(LightbulbStore.self) private var store
     let item: LightbulbItem
+    var onOpenItem: (LightbulbItem) -> Void = { _ in }
+    var onOpenTag: (LightbulbTag) -> Void = { _ in }
     var onDeleted: () -> Void = {}
 
     @State private var editableTitle = ""
@@ -12,6 +15,7 @@ struct LightbulbDetailView: View {
     @State private var notesSaveState: NotesSaveState = .idle
     @State private var seededNotesItemID: UUID?
     @State private var isConfirmingDelete = false
+    @State private var previewURL: URL?
 
     var body: some View {
         ScrollView {
@@ -53,6 +57,7 @@ struct LightbulbDetailView: View {
                 onDeleted()
             }
         }
+        .quickLookPreview($previewURL)
         .task(id: item.id) {
             editableTitle = item.userTitle
             editableRawText = item.rawText
@@ -158,8 +163,9 @@ struct LightbulbDetailView: View {
                     .font(.body)
             }
 
-            if !item.allTags.isEmpty {
-                TagCloud(tags: item.allTags)
+            let itemTags = store.tags(for: item)
+            if !itemTags.isEmpty {
+                NavigableTagCloud(tags: itemTags, onOpenTag: onOpenTag)
             }
 
             if !item.extractedEntities.isEmpty {
@@ -189,7 +195,9 @@ struct LightbulbDetailView: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(item.attachments) { attachment in
-                    AttachmentRow(item: item, attachment: attachment)
+                    AttachmentRow(item: item, attachment: attachment) { url in
+                        previewURL = url
+                    }
                 }
             }
         }
@@ -211,8 +219,24 @@ struct LightbulbDetailView: View {
             } else {
                 ForEach(visible) { relationship in
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(relationship.targetTitle)
-                            .font(.headline)
+                        Button {
+                            if let target = store.item(id: relationship.targetID) {
+                                onOpenItem(target)
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(relationship.targetTitle)
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                Image(systemName: "arrow.up.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("open-related-\(relationship.targetID.uuidString)")
                         Text(relationship.reason)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -321,7 +345,7 @@ struct LightbulbDetailView: View {
         guard !trimmed.isEmpty else { return [] }
         return Array(
             store.filteredItems(for: trimmed, meaning: true)
-                .filter { $0.id != item.id }
+                .filter { !$0.isArchived && $0.id != item.id }
                 .prefix(5)
         )
     }
@@ -339,7 +363,7 @@ struct LightbulbDetailView: View {
         }
         notesSaveState = .saving
         do {
-            try await Task.sleep(nanoseconds: 900_000_000)
+            try await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled, seededNotesItemID == item.id else { return }
             await store.updateNotes(for: item, notes: editableNotes)
             guard !Task.isCancelled else { return }
@@ -407,10 +431,36 @@ private struct LabeledMetadata: View {
     }
 }
 
+private struct NavigableTagCloud: View {
+    let tags: [LightbulbTag]
+    let onOpenTag: (LightbulbTag) -> Void
+
+    var body: some View {
+        FlowLayout(spacing: 7) {
+            ForEach(tags) { tag in
+                Button {
+                    onOpenTag(tag)
+                } label: {
+                    Label(tag.name, systemImage: tag.type.symbol)
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(.thinMaterial, in: Capsule())
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Show \(tag.name) on Map")
+            }
+        }
+    }
+}
+
 private struct AttachmentRow: View {
     @Environment(LightbulbStore.self) private var store
     let item: LightbulbItem
     let attachment: LightbulbAttachment
+    let onPreview: (URL) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -440,6 +490,22 @@ private struct AttachmentRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                Spacer()
+
+                Menu {
+                    Button {
+                        onPreview(url)
+                    } label: {
+                        Label("Preview", systemImage: "eye")
+                    }
+                    ShareLink(item: url) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.title3)
+                }
+                .accessibilityLabel("Attachment Actions")
             }
 
             if !attachment.ocrText.isEmpty {
@@ -453,5 +519,13 @@ private struct AttachmentRow: View {
         }
         .padding(12)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onPreview(url)
+        }
+    }
+
+    private var url: URL {
+        store.attachmentURL(for: attachment)
     }
 }

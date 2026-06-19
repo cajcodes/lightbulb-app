@@ -3,8 +3,8 @@ import SwiftUI
 enum AppSection: String, CaseIterable, Identifiable {
     case inbox = "Inbox"
     case search = "Search"
+    case tags = "Tags"
     case map = "Map"
-    case status = "Status"
 
     var id: String { rawValue }
 
@@ -12,8 +12,8 @@ enum AppSection: String, CaseIterable, Identifiable {
         switch self {
         case .inbox: "tray.full"
         case .search: "magnifyingglass"
+        case .tags: "tag"
         case .map: "point.3.connected.trianglepath.dotted"
-        case .status: "sparkles"
         }
     }
 }
@@ -23,58 +23,82 @@ struct AppRootView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var selectedSection: AppSection = .inbox
     @State private var isShowingCapture = false
+    @State private var isShowingSettings = false
     @State private var compactDetailSelection: CompactDetailSelection?
 
     var body: some View {
         Group {
             if horizontalSizeClass == .regular {
                 NavigationSplitView {
-                    SidebarView(selectedSection: $selectedSection, isShowingCapture: $isShowingCapture)
+                    SidebarView(selectedSection: $selectedSection, isShowingCapture: $isShowingCapture, isShowingSettings: $isShowingSettings)
                 } content: {
                     sectionContent
                         .navigationTitle(selectedSection.rawValue)
                 } detail: {
                     if let item = store.selectedItem {
-                        LightbulbDetailView(item: item)
+                        LightbulbDetailView(item: item, onOpenItem: openItem, onOpenTag: openRouteMap)
                     } else {
                         EmptyDetailView()
                     }
                 }
             } else {
-                TabView(selection: $selectedSection) {
-                    NavigationStack {
-                        InboxView(isShowingCapture: $isShowingCapture, onOpenItem: openItem)
+	                TabView(selection: $selectedSection) {
+	                    NavigationStack {
+	                        InboxView(isShowingCapture: $isShowingCapture, onOpenItem: openItem) {
+	                            isShowingSettings = true
+                        }
                     }
                     .tabItem { Label("Inbox", systemImage: AppSection.inbox.symbol) }
                     .tag(AppSection.inbox)
 
                     NavigationStack {
-                        SearchView(onOpenItem: openItem)
+                        SearchView(onOpenItem: openItem, onOpenRouteMap: openRouteMap) {
+                            isShowingSettings = true
+                        }
                     }
                     .tabItem { Label("Search", systemImage: AppSection.search.symbol) }
                     .tag(AppSection.search)
 
                     NavigationStack {
-                        RelationshipGraphView(onOpenItem: openItem)
+                        TagsView(onOpenItem: openItem, onOpenRouteMap: openRouteMap) {
+                            isShowingSettings = true
+                        }
                     }
-                    .tabItem { Label("Map", systemImage: AppSection.map.symbol) }
-                    .tag(AppSection.map)
+                    .tabItem { Label("Tags", systemImage: AppSection.tags.symbol) }
+                    .tag(AppSection.tags)
 
                     NavigationStack {
-                        AIStatusView()
+                        RelationshipGraphView(onOpenItem: openItem) {
+                            isShowingSettings = true
+                        }
                     }
-                    .tabItem { Label("Status", systemImage: AppSection.status.symbol) }
-                    .tag(AppSection.status)
-                }
-            }
-        }
+	                    .tabItem { Label("Map", systemImage: AppSection.map.symbol) }
+	                    .tag(AppSection.map)
+	                }
+	                .toolbarBackground(Color(.systemGroupedBackground), for: .tabBar)
+	                .toolbarBackground(.visible, for: .tabBar)
+	            }
+	        }
         .sheet(isPresented: $isShowingCapture) {
             CaptureComposerView()
+        }
+        .sheet(isPresented: $isShowingSettings) {
+            NavigationStack {
+                AIStatusView()
+                    .navigationTitle("Settings")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") {
+                                isShowingSettings = false
+                            }
+                        }
+                    }
+            }
         }
         .sheet(item: $compactDetailSelection) { selection in
             NavigationStack {
                 if let item = store.item(id: selection.id) {
-                    LightbulbDetailView(item: item) {
+                    LightbulbDetailView(item: item, onOpenItem: openItem, onOpenTag: openRouteMap) {
                         compactDetailSelection = nil
                     }
                     .toolbar {
@@ -89,25 +113,52 @@ struct AppRootView: View {
                 }
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            if horizontalSizeClass == .regular {
-                FloatingCaptureButton(isShowingCapture: $isShowingCapture)
-                    .padding(24)
-            }
-        }
-    }
+	        .overlay(alignment: .bottomTrailing) {
+	            if horizontalSizeClass == .regular {
+	                FloatingCaptureButton(isShowingCapture: $isShowingCapture)
+	                    .padding(24)
+	            }
+	        }
+	        .safeAreaInset(edge: .bottom) {
+	            if horizontalSizeClass != .regular {
+	                CenterCaptureButton(isShowingCapture: $isShowingCapture)
+	                    .padding(.top, 8)
+	                    .padding(.bottom, 10)
+	            }
+	        }
+	    }
 
     @ViewBuilder
     private var sectionContent: some View {
         switch selectedSection {
         case .inbox:
-            InboxView(isShowingCapture: $isShowingCapture)
+            InboxView(isShowingCapture: $isShowingCapture, onOpenItem: { item in
+                store.selectedID = item.id
+            }, onSettings: {
+                isShowingSettings = true
+            })
         case .search:
-            SearchView()
+            SearchView(onOpenItem: { item in
+                store.selectedID = item.id
+            }, onOpenRouteMap: { tag in
+                openRouteMap(tag)
+            }, onSettings: {
+                isShowingSettings = true
+            })
+        case .tags:
+            TagsView(onOpenItem: { item in
+                store.selectedID = item.id
+            }, onOpenRouteMap: { tag in
+                openRouteMap(tag)
+            }, onSettings: {
+                isShowingSettings = true
+            })
         case .map:
-            RelationshipGraphView()
-        case .status:
-            AIStatusView()
+            RelationshipGraphView(onOpenItem: { item in
+                store.selectedID = item.id
+            }, onSettings: {
+                isShowingSettings = true
+            })
         }
     }
 
@@ -116,6 +167,12 @@ struct AppRootView: View {
         if horizontalSizeClass != .regular {
             compactDetailSelection = CompactDetailSelection(id: item.id)
         }
+    }
+
+    private func openRouteMap(_ tag: LightbulbTag) {
+        store.focusedMapTagID = tag.id
+        selectedSection = .map
+        compactDetailSelection = nil
     }
 }
 
@@ -127,6 +184,7 @@ private struct SidebarView: View {
     @Environment(LightbulbStore.self) private var store
     @Binding var selectedSection: AppSection
     @Binding var isShowingCapture: Bool
+    @Binding var isShowingSettings: Bool
 
     var body: some View {
         List {
@@ -148,10 +206,16 @@ private struct SidebarView: View {
                     }
                     .fontWeight(selectedSection == section ? .semibold : .regular)
                 }
+
+                Button {
+                    isShowingSettings = true
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
+                }
             }
 
             Section("Recent") {
-                ForEach(store.items.prefix(8)) { item in
+                ForEach(store.activeItems.prefix(8)) { item in
                     Button {
                         store.selectedID = item.id
                         selectedSection = .inbox
@@ -168,6 +232,25 @@ private struct SidebarView: View {
             }
         }
         .navigationTitle("Lightbulb")
+    }
+}
+
+private struct CenterCaptureButton: View {
+    @Binding var isShowingCapture: Bool
+
+    var body: some View {
+        Button {
+            isShowingCapture = true
+        } label: {
+            Image(systemName: "plus")
+                .font(.title2.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 62, height: 62)
+                .background(.orange.gradient, in: Circle())
+                .shadow(color: .orange.opacity(0.32), radius: 18, x: 0, y: 8)
+        }
+        .accessibilityLabel("New Lightbulb")
+        .accessibilityIdentifier("center-capture-button")
     }
 }
 
