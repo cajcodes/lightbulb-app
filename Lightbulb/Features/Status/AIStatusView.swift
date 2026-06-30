@@ -54,9 +54,9 @@ struct AIStatusView: View {
                 "OCR search",
                 "Pasted URL capture",
                 "AI fallback visibility",
-                "Edit and delete",
+                "Edit, archive, and restore",
                 "Persistence after relaunch",
-                "iPad relationship map"
+                "iPad circuits"
             ], id: \.self) { item in
                 Label(item, systemImage: "checkmark.circle")
                     .foregroundStyle(.green)

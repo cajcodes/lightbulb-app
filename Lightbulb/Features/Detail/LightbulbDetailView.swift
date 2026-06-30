@@ -5,12 +5,13 @@ struct LightbulbDetailView: View {
     @Environment(LightbulbStore.self) private var store
     let item: LightbulbItem
     var onOpenItem: (LightbulbItem) -> Void = { _ in }
-    var onOpenTag: (LightbulbTag) -> Void = { _ in }
+    var onOpenCircuit: (LightbulbCircuit) -> Void = { _ in }
     var onDeleted: () -> Void = {}
 
     @State private var editableTitle = ""
     @State private var editableRawText = ""
     @State private var editableNotes = ""
+    @State private var circuitQuery = ""
     @State private var relationshipQuery = ""
     @State private var notesSaveState: NotesSaveState = .idle
     @State private var seededNotesItemID: UUID?
@@ -22,6 +23,7 @@ struct LightbulbDetailView: View {
             VStack(alignment: .leading, spacing: 20) {
                 titleBlock
                 notesBlock
+                circuitBlock
                 rawEditor
                 metadataBlock
                 attachmentBlock
@@ -43,19 +45,38 @@ struct LightbulbDetailView: View {
                 }
                 .accessibilityIdentifier("save-edits-button")
 
-                Button(role: .destructive) {
-                    isConfirmingDelete = true
+                Button {
+                    if item.isArchived {
+                        store.restore(item)
+                    } else {
+                        store.archive(item)
+                        onDeleted()
+                    }
                 } label: {
-                    Label("Delete", systemImage: "trash")
+                    Label(item.isArchived ? "Restore" : "Archive", systemImage: item.isArchived ? "arrow.uturn.backward" : "archivebox")
                 }
-                .accessibilityIdentifier("delete-lightbulb-button")
+                .accessibilityIdentifier(item.isArchived ? "restore-lightbulb-button" : "archive-lightbulb-button")
+
+                Menu {
+                    Button(role: .destructive) {
+                        isConfirmingDelete = true
+                    } label: {
+                        Label("Delete Forever", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("More Actions")
             }
         }
-        .confirmationDialog("Delete this Lightbulb?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                store.delete(item)
+        .confirmationDialog("Permanently delete this Lightbulb?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+            Button("Delete Forever", role: .destructive) {
+                store.permanentlyDelete(item)
                 onDeleted()
             }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Archive keeps it recoverable. Permanent delete removes the lightbulb and its attachments.")
         }
         .quickLookPreview($previewURL)
         .task(id: item.id) {
@@ -63,6 +84,7 @@ struct LightbulbDetailView: View {
             editableRawText = item.rawText
             editableNotes = item.userNotes
             relationshipQuery = ""
+            circuitQuery = ""
             notesSaveState = .idle
             seededNotesItemID = item.id
         }
@@ -143,7 +165,7 @@ struct LightbulbDetailView: View {
     private var metadataBlock: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("Enrichment", systemImage: "sparkles")
+                Label("Profile", systemImage: "sparkles")
                     .font(.headline)
                 Spacer()
                 Button {
@@ -163,9 +185,19 @@ struct LightbulbDetailView: View {
                     .font(.body)
             }
 
-            let itemTags = store.tags(for: item)
-            if !itemTags.isEmpty {
-                NavigableTagCloud(tags: itemTags, onOpenTag: onOpenTag)
+            FlowLayout(spacing: 7) {
+                if !item.captureKind.isEmpty {
+                    Text(item.captureKind)
+                        .profileChip()
+                }
+                if !item.captureIntent.isEmpty {
+                    Text(item.captureIntent)
+                        .profileChip()
+                }
+                if !item.timeSensitivity.isEmpty {
+                    Text(item.timeSensitivity)
+                        .profileChip()
+                }
             }
 
             if !item.extractedEntities.isEmpty {
@@ -179,6 +211,94 @@ struct LightbulbDetailView: View {
             if let linkURL = item.linkURL {
                 Link(linkURL.absoluteString, destination: linkURL)
                     .font(.callout)
+            }
+        }
+        .padding(18)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private var circuitBlock: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Circuits", systemImage: "point.3.connected.trianglepath.dotted")
+                    .font(.headline)
+                Spacer()
+                if store.circuits(for: item).isEmpty {
+                    Text("Inbox")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(.thinMaterial, in: Capsule())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            let itemCircuits = store.circuits(for: item)
+            if !itemCircuits.isEmpty {
+                FlowLayout(spacing: 8) {
+                    ForEach(itemCircuits) { circuit in
+                        CircuitMembershipPill(
+                            circuit: circuit,
+                            membership: store.membership(for: item, circuitID: circuit.id),
+                            onOpen: {
+                                onOpenCircuit(circuit)
+                            },
+                            onRemove: {
+                                store.remove(item, from: circuit)
+                            }
+                        )
+                    }
+                }
+            }
+
+            HStack {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("Add to a circuit", text: $circuitQuery)
+                    .textInputAutocapitalization(.words)
+                    .lightbulbTextInputSafety()
+                    .accessibilityIdentifier("circuit-search-field")
+            }
+            .padding(12)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            ForEach(circuitResults) { circuit in
+                Button {
+                    store.add(item, to: circuit)
+                    circuitQuery = ""
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: circuit.symbolName)
+                            .foregroundStyle(Color(lightbulbCircuitColorName: circuit.colorName))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(circuit.name)
+                                .font(.subheadline.weight(.semibold))
+                            Text(circuit.kind.shortLabel)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "plus.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+
+            if shouldOfferNewCircuit {
+                Button {
+                    if let circuit = store.createCircuit(named: circuitQuery, kind: proposedCircuitKind) {
+                        store.add(item, to: circuit)
+                        circuitQuery = ""
+                    }
+                } label: {
+                    Label("Create \(circuitQuery.trimmingCharacters(in: .whitespacesAndNewlines))", systemImage: proposedCircuitKind.symbol)
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("create-circuit-button")
             }
         }
         .padding(18)
@@ -350,6 +470,28 @@ struct LightbulbDetailView: View {
         )
     }
 
+    private var circuitResults: [LightbulbCircuit] {
+        let trimmed = circuitQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let existingIDs = Set(item.circuitMemberships.map(\.circuitID))
+        return store.circuitSearchResults(matching: trimmed)
+            .filter { !existingIDs.contains($0.id) }
+    }
+
+    private var shouldOfferNewCircuit: Bool {
+        let trimmed = circuitQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > 2 else { return false }
+        return !store.activeCircuits.contains { TagNormalizer.areSimilar($0.name, trimmed) }
+    }
+
+    private var proposedCircuitKind: LightbulbCircuitKind {
+        let normalized = TagNormalizer.normalized(circuitQuery)
+        if normalized.contains("grocery") || normalized.contains("shopping") || normalized.contains("todo") || normalized.contains("checklist") {
+            return .list
+        }
+        return .idea
+    }
+
     private func isRelated(_ candidate: LightbulbItem) -> Bool {
         item.relationships.contains { relationship in
             relationship.targetID == candidate.id && !relationship.dismissed
@@ -431,27 +573,36 @@ private struct LabeledMetadata: View {
     }
 }
 
-private struct NavigableTagCloud: View {
-    let tags: [LightbulbTag]
-    let onOpenTag: (LightbulbTag) -> Void
+private struct CircuitMembershipPill: View {
+    let circuit: LightbulbCircuit
+    let membership: CircuitMembership?
+    let onOpen: () -> Void
+    let onRemove: () -> Void
 
     var body: some View {
-        FlowLayout(spacing: 7) {
-            ForEach(tags) { tag in
-                Button {
-                    onOpenTag(tag)
-                } label: {
-                    Label(tag.name, systemImage: tag.type.symbol)
-                        .labelStyle(.titleAndIcon)
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(.thinMaterial, in: Capsule())
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Show \(tag.name) on Map")
+        Menu {
+            Button(action: onOpen) {
+                Label("Open Circuit", systemImage: circuit.symbolName)
             }
+            Button(role: .destructive, action: onRemove) {
+                Label("Remove from Circuit", systemImage: "minus.circle")
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: circuit.symbolName)
+                Text(circuit.name)
+                    .lineLimit(1)
+                if membership?.isLocked == true {
+                    Image(systemName: "lock.fill")
+                        .font(.caption2)
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .foregroundStyle(Color(lightbulbCircuitColorName: circuit.colorName))
+            .background(Color(lightbulbCircuitColorName: circuit.colorName).opacity(0.14), in: Capsule())
+            .accessibilityLabel("\(circuit.name), \(membership?.source.label ?? "Circuit")")
         }
     }
 }

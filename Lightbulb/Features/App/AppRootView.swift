@@ -3,8 +3,8 @@ import SwiftUI
 enum AppSection: String, CaseIterable, Identifiable {
     case inbox = "Inbox"
     case search = "Search"
-    case tags = "Tags"
-    case map = "Map"
+    case capture = "New"
+    case circuits = "Circuits"
 
     var id: String { rawValue }
 
@@ -12,8 +12,8 @@ enum AppSection: String, CaseIterable, Identifiable {
         switch self {
         case .inbox: "tray.full"
         case .search: "magnifyingglass"
-        case .tags: "tag"
-        case .map: "point.3.connected.trianglepath.dotted"
+        case .capture: "plus.circle.fill"
+        case .circuits: "point.3.connected.trianglepath.dotted"
         }
     }
 }
@@ -34,15 +34,20 @@ struct AppRootView: View {
                 } content: {
                     sectionContent
                         .navigationTitle(selectedSection.rawValue)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                regularSectionSwitcher
+                            }
+                        }
                 } detail: {
                     if let item = store.selectedItem {
-                        LightbulbDetailView(item: item, onOpenItem: openItem, onOpenTag: openRouteMap)
+                        LightbulbDetailView(item: item, onOpenItem: openItem, onOpenCircuit: openCircuit)
                     } else {
                         EmptyDetailView()
                     }
                 }
             } else {
-	                TabView(selection: $selectedSection) {
+	                TabView(selection: tabSelection) {
 	                    NavigationStack {
 	                        InboxView(isShowingCapture: $isShowingCapture, onOpenItem: openItem) {
 	                            isShowingSettings = true
@@ -52,7 +57,7 @@ struct AppRootView: View {
                     .tag(AppSection.inbox)
 
                     NavigationStack {
-                        SearchView(onOpenItem: openItem, onOpenRouteMap: openRouteMap) {
+                        SearchView(onOpenItem: openItem, onOpenCircuit: openCircuit) {
                             isShowingSettings = true
                         }
                     }
@@ -60,20 +65,19 @@ struct AppRootView: View {
                     .tag(AppSection.search)
 
                     NavigationStack {
-                        TagsView(onOpenItem: openItem, onOpenRouteMap: openRouteMap) {
-                            isShowingSettings = true
-                        }
+                        Color.clear
+                            .accessibilityHidden(true)
                     }
-                    .tabItem { Label("Tags", systemImage: AppSection.tags.symbol) }
-                    .tag(AppSection.tags)
+                    .tabItem { Label("New", systemImage: AppSection.capture.symbol) }
+                    .tag(AppSection.capture)
 
                     NavigationStack {
-                        RelationshipGraphView(onOpenItem: openItem) {
+                        CircuitsView(onOpenItem: openItem) {
                             isShowingSettings = true
                         }
                     }
-	                    .tabItem { Label("Map", systemImage: AppSection.map.symbol) }
-	                    .tag(AppSection.map)
+	                    .tabItem { Label("Circuits", systemImage: AppSection.circuits.symbol) }
+	                    .tag(AppSection.circuits)
 	                }
 	                .toolbarBackground(Color(.systemGroupedBackground), for: .tabBar)
 	                .toolbarBackground(.visible, for: .tabBar)
@@ -84,7 +88,7 @@ struct AppRootView: View {
         }
         .sheet(isPresented: $isShowingSettings) {
             NavigationStack {
-                AIStatusView()
+                SettingsView(onOpenItem: openItem, onOpenCircuit: openCircuit)
                     .navigationTitle("Settings")
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -98,7 +102,7 @@ struct AppRootView: View {
         .sheet(item: $compactDetailSelection) { selection in
             NavigationStack {
                 if let item = store.item(id: selection.id) {
-                    LightbulbDetailView(item: item, onOpenItem: openItem, onOpenTag: openRouteMap) {
+                    LightbulbDetailView(item: item, onOpenItem: openItem, onOpenCircuit: openCircuit) {
                         compactDetailSelection = nil
                     }
                     .toolbar {
@@ -113,24 +117,13 @@ struct AppRootView: View {
                 }
             }
         }
-	        .overlay(alignment: .bottomTrailing) {
-	            if horizontalSizeClass == .regular {
-	                FloatingCaptureButton(isShowingCapture: $isShowingCapture)
-	                    .padding(24)
-	            }
-	        }
-	        .safeAreaInset(edge: .bottom) {
-	            if horizontalSizeClass != .regular {
-	                CenterCaptureButton(isShowingCapture: $isShowingCapture)
-	                    .padding(.top, 8)
-	                    .padding(.bottom, 10)
-	            }
-	        }
 	    }
 
     @ViewBuilder
     private var sectionContent: some View {
         switch selectedSection {
+        case .capture:
+            EmptyView()
         case .inbox:
             InboxView(isShowingCapture: $isShowingCapture, onOpenItem: { item in
                 store.selectedID = item.id
@@ -140,26 +133,49 @@ struct AppRootView: View {
         case .search:
             SearchView(onOpenItem: { item in
                 store.selectedID = item.id
-            }, onOpenRouteMap: { tag in
-                openRouteMap(tag)
+            }, onOpenCircuit: { circuit in
+                openCircuit(circuit)
             }, onSettings: {
                 isShowingSettings = true
             })
-        case .tags:
-            TagsView(onOpenItem: { item in
-                store.selectedID = item.id
-            }, onOpenRouteMap: { tag in
-                openRouteMap(tag)
-            }, onSettings: {
-                isShowingSettings = true
-            })
-        case .map:
-            RelationshipGraphView(onOpenItem: { item in
+        case .circuits:
+            CircuitsView(onOpenItem: { item in
                 store.selectedID = item.id
             }, onSettings: {
                 isShowingSettings = true
             })
         }
+    }
+
+    private var regularSectionSwitcher: some View {
+        Menu {
+            Button {
+                isShowingCapture = true
+            } label: {
+                Label("New Lightbulb", systemImage: AppSection.capture.symbol)
+            }
+
+            Divider()
+
+            ForEach(AppSection.allCases.filter { $0 != .capture }) { section in
+                Button {
+                    selectedSection = section
+                } label: {
+                    Label(section.rawValue, systemImage: section.symbol)
+                }
+            }
+
+            Divider()
+
+            Button {
+                isShowingSettings = true
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
+        } label: {
+            Label("Views", systemImage: selectedSection.symbol)
+        }
+        .accessibilityIdentifier("regular-section-switcher")
     }
 
     private func openItem(_ item: LightbulbItem) {
@@ -169,10 +185,22 @@ struct AppRootView: View {
         }
     }
 
-    private func openRouteMap(_ tag: LightbulbTag) {
-        store.focusedMapTagID = tag.id
-        selectedSection = .map
+    private func openCircuit(_ circuit: LightbulbCircuit) {
+        store.focusedCircuitID = circuit.id
+        selectedSection = .circuits
         compactDetailSelection = nil
+    }
+
+    private var tabSelection: Binding<AppSection> {
+        Binding {
+            selectedSection
+        } set: { newValue in
+            if newValue == .capture {
+                isShowingCapture = true
+            } else {
+                selectedSection = newValue
+            }
+        }
     }
 }
 
@@ -198,7 +226,7 @@ private struct SidebarView: View {
             }
 
             Section("Views") {
-                ForEach(AppSection.allCases) { section in
+                ForEach(AppSection.allCases.filter { $0 != .capture }) { section in
                     Button {
                         selectedSection = section
                     } label: {
@@ -232,44 +260,6 @@ private struct SidebarView: View {
             }
         }
         .navigationTitle("Lightbulb")
-    }
-}
-
-private struct CenterCaptureButton: View {
-    @Binding var isShowingCapture: Bool
-
-    var body: some View {
-        Button {
-            isShowingCapture = true
-        } label: {
-            Image(systemName: "plus")
-                .font(.title2.weight(.bold))
-                .foregroundStyle(.white)
-                .frame(width: 62, height: 62)
-                .background(.orange.gradient, in: Circle())
-                .shadow(color: .orange.opacity(0.32), radius: 18, x: 0, y: 8)
-        }
-        .accessibilityLabel("New Lightbulb")
-        .accessibilityIdentifier("center-capture-button")
-    }
-}
-
-private struct FloatingCaptureButton: View {
-    @Binding var isShowingCapture: Bool
-
-    var body: some View {
-        Button {
-            isShowingCapture = true
-        } label: {
-            Image(systemName: "plus")
-                .font(.title2.weight(.bold))
-                .frame(width: 58, height: 58)
-        }
-        .buttonStyle(.borderedProminent)
-        .clipShape(Circle())
-        .shadow(color: .orange.opacity(0.26), radius: 20, x: 0, y: 10)
-        .accessibilityLabel("New Lightbulb")
-        .accessibilityIdentifier("new-capture-button")
     }
 }
 

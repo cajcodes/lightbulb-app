@@ -84,6 +84,142 @@ enum TagDisplayMode: String, Codable, CaseIterable, Hashable, Identifiable, Send
     }
 }
 
+enum LightbulbCircuitKind: String, Codable, CaseIterable, Hashable, Identifiable, Sendable {
+    case idea
+    case list
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .idea: "Idea Circuit"
+        case .list: "List Circuit"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .idea: "Idea"
+        case .list: "List"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .idea: "lightbulb"
+        case .list: "checklist"
+        }
+    }
+}
+
+enum CircuitMembershipSource: String, Codable, CaseIterable, Hashable, Sendable {
+    case modelSuggestion
+    case explicitUser
+    case capturedInCircuit
+    case imported
+    case facetBackfill
+
+    var label: String {
+        switch self {
+        case .modelSuggestion: "Suggested"
+        case .explicitUser: "Placed by You"
+        case .capturedInCircuit: "Captured Here"
+        case .imported: "Imported"
+        case .facetBackfill: "Promoted from Facet"
+        }
+    }
+}
+
+struct CircuitMembership: Identifiable, Codable, Hashable, Sendable {
+    var circuitID: UUID
+    var source: CircuitMembershipSource
+    var isLocked: Bool
+    var confidence: Double
+    var createdAt: Date
+    var updatedAt: Date
+
+    var id: UUID { circuitID }
+
+    init(
+        circuitID: UUID,
+        source: CircuitMembershipSource,
+        isLocked: Bool = false,
+        confidence: Double = 0.7,
+        createdAt: Date = .now,
+        updatedAt: Date = .now
+    ) {
+        self.circuitID = circuitID
+        self.source = source
+        self.isLocked = isLocked
+        self.confidence = confidence
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+struct LightbulbCircuit: Identifiable, Codable, Hashable, Sendable {
+    var id: UUID
+    var name: String
+    var normalizedName: String
+    var kind: LightbulbCircuitKind
+    var symbolName: String
+    var colorName: String
+    var isPinned: Bool
+    var isArchived: Bool
+    var isProposed: Bool
+    var createdAt: Date
+    var updatedAt: Date
+    var usageCount: Int
+    var aliases: [String]
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        normalizedName: String? = nil,
+        kind: LightbulbCircuitKind = .idea,
+        symbolName: String? = nil,
+        colorName: String? = nil,
+        isPinned: Bool = false,
+        isArchived: Bool = false,
+        isProposed: Bool = false,
+        createdAt: Date = .now,
+        updatedAt: Date = .now,
+        usageCount: Int = 0,
+        aliases: [String] = []
+    ) {
+        self.id = id
+        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.normalizedName = normalizedName ?? TagNormalizer.normalized(name)
+        self.kind = kind
+        self.symbolName = symbolName ?? Self.defaultSymbol(for: name, kind: kind)
+        self.colorName = colorName ?? Self.defaultColorName(for: name)
+        self.isPinned = isPinned
+        self.isArchived = isArchived
+        self.isProposed = isProposed
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.usageCount = usageCount
+        self.aliases = aliases
+    }
+
+    nonisolated static func defaultSymbol(for name: String, kind: LightbulbCircuitKind) -> String {
+        if kind == .list { return "checklist" }
+        let normalized = TagNormalizer.normalized(name)
+        if normalized.contains("research") { return "magnifyingglass" }
+        if normalized.contains("book") || normalized.contains("novel") || normalized.contains("writing") { return "book.closed" }
+        if normalized.contains("shop") || normalized.contains("business") { return "briefcase" }
+        if normalized.contains("travel") { return "airplane" }
+        if normalized.contains("health") { return "heart" }
+        return "lightbulb"
+    }
+
+    nonisolated static func defaultColorName(for name: String) -> String {
+        let palette = ["orange", "teal", "blue", "green", "pink", "indigo", "mint", "red", "cyan", "purple"]
+        let total = name.unicodeScalars.reduce(0) { $0 + Int($1.value) }
+        return palette[abs(total) % palette.count]
+    }
+}
+
 struct LightbulbTag: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var name: String
@@ -276,6 +412,12 @@ struct EnrichmentDraft: Codable, Hashable, Sendable {
     var generatedTags: [String]
     var extractedEntities: [String]
     var suggestedTopics: [String]
+    var captureKind: String
+    var captureIntent: String
+    var timeSensitivity: String
+    var suggestedCircuitNames: [String]
+    var proposedCircuitName: String
+    var confidence: Double
     var status: EnrichmentState
     var statusMessage: String
     var usedFoundationModels: Bool
@@ -296,9 +438,16 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
     var generatedTags: [String]
     var extractedEntities: [String]
     var suggestedTopics: [String]
+    var captureKind: String
+    var captureIntent: String
+    var timeSensitivity: String
+    var enrichmentConfidence: Double
     var entityTagIDs: [UUID]
     var topicTagIDs: [UUID]
+    var circuitMemberships: [CircuitMembership]
     var relationships: [RelationshipSuggestion]
+    var dismissedRelationshipTargetIDs: [UUID]
+    var dismissedCircuitIDs: [UUID]
     var isArchived: Bool
     var isCompleted: Bool
     var archivedAt: Date?
@@ -324,9 +473,16 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         generatedTags: [String] = [],
         extractedEntities: [String] = [],
         suggestedTopics: [String] = [],
+        captureKind: String = "other",
+        captureIntent: String = "",
+        timeSensitivity: String = "someday",
+        enrichmentConfidence: Double = 0,
         entityTagIDs: [UUID] = [],
         topicTagIDs: [UUID] = [],
+        circuitMemberships: [CircuitMembership] = [],
         relationships: [RelationshipSuggestion] = [],
+        dismissedRelationshipTargetIDs: [UUID] = [],
+        dismissedCircuitIDs: [UUID] = [],
         isArchived: Bool = false,
         isCompleted: Bool = false,
         archivedAt: Date? = nil,
@@ -351,9 +507,16 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         self.generatedTags = generatedTags
         self.extractedEntities = extractedEntities
         self.suggestedTopics = suggestedTopics
+        self.captureKind = captureKind
+        self.captureIntent = captureIntent
+        self.timeSensitivity = timeSensitivity
+        self.enrichmentConfidence = enrichmentConfidence
         self.entityTagIDs = entityTagIDs
         self.topicTagIDs = topicTagIDs
+        self.circuitMemberships = circuitMemberships
         self.relationships = relationships
+        self.dismissedRelationshipTargetIDs = dismissedRelationshipTargetIDs
+        self.dismissedCircuitIDs = dismissedCircuitIDs
         self.isArchived = isArchived
         self.isCompleted = isCompleted
         self.archivedAt = archivedAt
@@ -380,9 +543,16 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         case generatedTags
         case extractedEntities
         case suggestedTopics
+        case captureKind
+        case captureIntent
+        case timeSensitivity
+        case enrichmentConfidence
         case entityTagIDs
         case topicTagIDs
+        case circuitMemberships
         case relationships
+        case dismissedRelationshipTargetIDs
+        case dismissedCircuitIDs
         case isArchived
         case isCompleted
         case archivedAt
@@ -410,9 +580,16 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         generatedTags = try container.decodeIfPresent([String].self, forKey: .generatedTags) ?? []
         extractedEntities = try container.decodeIfPresent([String].self, forKey: .extractedEntities) ?? []
         suggestedTopics = try container.decodeIfPresent([String].self, forKey: .suggestedTopics) ?? []
+        captureKind = try container.decodeIfPresent(String.self, forKey: .captureKind) ?? "other"
+        captureIntent = try container.decodeIfPresent(String.self, forKey: .captureIntent) ?? ""
+        timeSensitivity = try container.decodeIfPresent(String.self, forKey: .timeSensitivity) ?? "someday"
+        enrichmentConfidence = try container.decodeIfPresent(Double.self, forKey: .enrichmentConfidence) ?? 0
         entityTagIDs = try container.decodeIfPresent([UUID].self, forKey: .entityTagIDs) ?? []
         topicTagIDs = try container.decodeIfPresent([UUID].self, forKey: .topicTagIDs) ?? []
+        circuitMemberships = try container.decodeIfPresent([CircuitMembership].self, forKey: .circuitMemberships) ?? []
         relationships = try container.decodeIfPresent([RelationshipSuggestion].self, forKey: .relationships) ?? []
+        dismissedRelationshipTargetIDs = try container.decodeIfPresent([UUID].self, forKey: .dismissedRelationshipTargetIDs) ?? []
+        dismissedCircuitIDs = try container.decodeIfPresent([UUID].self, forKey: .dismissedCircuitIDs) ?? []
         isArchived = try container.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
         isCompleted = try container.decodeIfPresent(Bool.self, forKey: .isCompleted) ?? false
         archivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
@@ -440,9 +617,16 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         try container.encode(generatedTags, forKey: .generatedTags)
         try container.encode(extractedEntities, forKey: .extractedEntities)
         try container.encode(suggestedTopics, forKey: .suggestedTopics)
+        try container.encode(captureKind, forKey: .captureKind)
+        try container.encode(captureIntent, forKey: .captureIntent)
+        try container.encode(timeSensitivity, forKey: .timeSensitivity)
+        try container.encode(enrichmentConfidence, forKey: .enrichmentConfidence)
         try container.encode(entityTagIDs, forKey: .entityTagIDs)
         try container.encode(topicTagIDs, forKey: .topicTagIDs)
+        try container.encode(circuitMemberships, forKey: .circuitMemberships)
         try container.encode(relationships, forKey: .relationships)
+        try container.encode(dismissedRelationshipTargetIDs, forKey: .dismissedRelationshipTargetIDs)
+        try container.encode(dismissedCircuitIDs, forKey: .dismissedCircuitIDs)
         try container.encode(isArchived, forKey: .isArchived)
         try container.encode(isCompleted, forKey: .isCompleted)
         try container.encodeIfPresent(archivedAt, forKey: .archivedAt)
@@ -484,6 +668,9 @@ extension LightbulbItem {
             linkURL?.absoluteString ?? "",
             sourceApp,
             generatedSummary,
+            captureKind,
+            captureIntent,
+            timeSensitivity,
             generatedTags.joined(separator: " "),
             extractedEntities.joined(separator: " "),
             suggestedTopics.joined(separator: " "),
@@ -511,17 +698,20 @@ struct LightbulbArchive: Codable, Sendable {
     var schemaVersion: Int
     var items: [LightbulbItem]
     var tags: [LightbulbTag]
+    var circuits: [LightbulbCircuit]
 
-    init(schemaVersion: Int, items: [LightbulbItem], tags: [LightbulbTag] = []) {
+    init(schemaVersion: Int, items: [LightbulbItem], tags: [LightbulbTag] = [], circuits: [LightbulbCircuit] = []) {
         self.schemaVersion = schemaVersion
         self.items = items
         self.tags = tags
+        self.circuits = circuits
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion
         case items
         case tags
+        case circuits
     }
 
     init(from decoder: Decoder) throws {
@@ -529,6 +719,7 @@ struct LightbulbArchive: Codable, Sendable {
         schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         items = try container.decodeIfPresent([LightbulbItem].self, forKey: .items) ?? []
         tags = try container.decodeIfPresent([LightbulbTag].self, forKey: .tags) ?? []
+        circuits = try container.decodeIfPresent([LightbulbCircuit].self, forKey: .circuits) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -536,5 +727,37 @@ struct LightbulbArchive: Codable, Sendable {
         try container.encode(schemaVersion, forKey: .schemaVersion)
         try container.encode(items, forKey: .items)
         try container.encode(tags, forKey: .tags)
+        try container.encode(circuits, forKey: .circuits)
+    }
+}
+
+struct IncomingSharedCapture: Codable, Sendable {
+    var id: UUID
+    var rawText: String
+    var linkURL: URL?
+    var sourceApp: String
+    var sourceURL: URL?
+    var attachments: [LightbulbAttachment]
+    var createdAt: Date
+    var provenance: [ProvenanceFact]
+
+    init(
+        id: UUID = UUID(),
+        rawText: String,
+        linkURL: URL?,
+        sourceApp: String = "Share Sheet",
+        sourceURL: URL?,
+        attachments: [LightbulbAttachment],
+        createdAt: Date = .now,
+        provenance: [ProvenanceFact]
+    ) {
+        self.id = id
+        self.rawText = rawText
+        self.linkURL = linkURL
+        self.sourceApp = sourceApp
+        self.sourceURL = sourceURL
+        self.attachments = attachments
+        self.createdAt = createdAt
+        self.provenance = provenance
     }
 }

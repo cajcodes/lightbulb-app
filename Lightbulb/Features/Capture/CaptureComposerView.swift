@@ -11,8 +11,7 @@ struct CaptureComposerView: View {
     @State private var attachments: [DraftAttachment] = []
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var isShowingPhotosPicker = false
-    @State private var isShowingCamera = false
-    @State private var isShowingFileImporter = false
+    @State private var presentedAttachmentPicker: AttachmentPicker?
     @State private var isLoadingPhotos = false
     @State private var isImportingFiles = false
     @State private var isSaving = false
@@ -28,15 +27,12 @@ struct CaptureComposerView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 14)
-                .padding(.bottom, 118)
+                .padding(.bottom, 34)
             }
             .scrollDismissesKeyboard(.interactively)
             .background(background)
             .navigationTitle("New Lightbulb")
             .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom) {
-                attachmentToolbar
-            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -65,15 +61,19 @@ struct CaptureComposerView: View {
                     }
                 }
             }
-            .fileImporter(isPresented: $isShowingFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                Task { await handleFileImport(result) }
-            }
             .photosPicker(isPresented: $isShowingPhotosPicker, selection: $photoItems, maxSelectionCount: 10, matching: .images)
-            .sheet(isPresented: $isShowingCamera) {
-                CameraCaptureView { data in
-                    addCameraCapture(data)
+            .sheet(item: $presentedAttachmentPicker) { picker in
+                switch picker {
+                case .camera:
+                    CameraCaptureView { data in
+                        addCameraCapture(data)
+                    }
+                    .ignoresSafeArea()
+                case .file:
+                    DocumentPickerView { result in
+                        Task { await handleFileImport(result) }
+                    }
                 }
-                .ignoresSafeArea()
             }
             .onChange(of: photoItems) { _, newItems in
                 guard !newItems.isEmpty else { return }
@@ -128,7 +128,7 @@ struct CaptureComposerView: View {
                 Text("Attachments")
                     .font(.headline)
                 Spacer()
-                attachmentCountView
+                attachmentActions
             }
 
             if attachments.isEmpty {
@@ -174,8 +174,8 @@ struct CaptureComposerView: View {
         }
     }
 
-    private var attachmentToolbar: some View {
-        HStack(spacing: 14) {
+    private var attachmentActions: some View {
+        HStack(spacing: 8) {
             attachmentAction(symbol: "photo.on.rectangle", label: "Add Photos", identifier: "photo-attachment-button", isDisabled: isLoadingPhotos) {
                 isShowingPhotosPicker = true
             }
@@ -185,10 +185,8 @@ struct CaptureComposerView: View {
             }
 
             attachmentAction(symbol: "doc.badge.plus", label: "Add File", identifier: "file-attachment-button", isDisabled: isImportingFiles) {
-                isShowingFileImporter = true
+                presentedAttachmentPicker = .file
             }
-
-            Spacer()
 
             if isLoadingPhotos || isImportingFiles {
                 ProgressView()
@@ -198,9 +196,6 @@ struct CaptureComposerView: View {
                 attachmentCountView
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .background(.regularMaterial)
     }
 
     private var attachmentCountView: some View {
@@ -289,7 +284,7 @@ struct CaptureComposerView: View {
             return
         }
         errorText = nil
-        isShowingCamera = true
+        presentedAttachmentPicker = .camera
     }
 
     private func addCameraCapture(_ data: Data) {
@@ -349,14 +344,26 @@ struct CaptureComposerView: View {
     }
 }
 
+private enum AttachmentPicker: Identifiable {
+    case camera
+    case file
+
+    var id: String {
+        switch self {
+        case .camera: "camera"
+        case .file: "file"
+        }
+    }
+}
+
 private struct AttachmentIcon: View {
     let symbol: String
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.title3.weight(.semibold))
+            .font(.body.weight(.semibold))
             .foregroundStyle(.orange)
-            .frame(width: 44, height: 44)
+            .frame(width: 38, height: 38)
             .background(.thinMaterial, in: Circle())
             .overlay {
                 Circle()
@@ -402,6 +409,43 @@ private struct CameraCaptureView: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            dismiss()
+        }
+    }
+}
+
+private struct DocumentPickerView: UIViewControllerRepresentable {
+    @Environment(\.dismiss) private var dismiss
+    let onPick: (Result<[URL], Error>) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onPick: onPick, dismiss: dismiss)
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: (Result<[URL], Error>) -> Void
+        let dismiss: DismissAction
+
+        init(onPick: @escaping (Result<[URL], Error>) -> Void, dismiss: DismissAction) {
+            self.onPick = onPick
+            self.dismiss = dismiss
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            onPick(.success(urls))
+            dismiss()
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
             dismiss()
         }
     }

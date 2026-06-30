@@ -5,6 +5,7 @@ struct InboxView: View {
     @Binding var isShowingCapture: Bool
     var onOpenItem: (LightbulbItem) -> Void = { _ in }
     var onSettings: () -> Void = {}
+    @State private var undoArchivedItem: LightbulbItem?
 
     var body: some View {
         List {
@@ -24,7 +25,7 @@ struct InboxView: View {
                 }
             }
 
-            if store.activeItems.contains(where: { $0.enrichmentState != .complete }) {
+            if store.activeItems.contains(where: { $0.enrichmentState == .pending }) {
                 Section {
                     pendingSection
                         .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 10, trailing: 18))
@@ -33,8 +34,14 @@ struct InboxView: View {
                 }
             }
 
-            Section("Recent") {
-                ForEach(store.activeItems) { item in
+            Section("Active") {
+                let feedItems = store.activeFeedItems()
+                if feedItems.isEmpty {
+                    ContentUnavailableView("No Lightbulbs Yet", systemImage: "lightbulb", description: Text("Tap New to save a thought instantly."))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                } else {
+                    ForEach(feedItems) { item in
                     Button {
                         onOpenItem(item)
                     } label: {
@@ -50,15 +57,41 @@ struct InboxView: View {
                         .tint(.orange)
                         .accessibilityIdentifier("pin-lightbulb-\(item.id.uuidString)")
                     }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button {
+                            undoArchivedItem = item
+                            store.archive(item)
+                        } label: {
+                            Label("Archive", systemImage: "archivebox")
+                        }
+                        .tint(.blue)
+                        .accessibilityIdentifier("archive-lightbulb-\(item.id.uuidString)")
+                    }
                     .accessibilityIdentifier("lightbulb-card-\(item.id.uuidString)")
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
+                    }
                 }
             }
         }
         .listStyle(.plain)
         .safeAreaPadding(.bottom, 82)
         .background(Color(.systemGroupedBackground))
+        .overlay(alignment: .bottom) {
+            if let undoArchivedItem {
+                ArchiveUndoBanner(
+                    title: undoArchivedItem.displayTitle,
+                    actionTitle: "Undo",
+                    onAction: {
+                        store.restore(undoArchivedItem)
+                    },
+                    onDismiss: {
+                        self.undoArchivedItem = nil
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
         .navigationTitle("Lightbulb")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -100,7 +133,7 @@ struct InboxView: View {
     }
 
 	    private var pendingSection: some View {
-	        let pendingCount = store.activeItems.filter { $0.enrichmentState != .complete }.count
+	        let pendingCount = store.activeItems.filter { $0.enrichmentState == .pending }.count
 	        return HStack(spacing: 12) {
 	            Image(systemName: "wand.and.stars")
 	                .font(.title3.weight(.semibold))

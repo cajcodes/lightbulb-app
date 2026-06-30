@@ -7,7 +7,7 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 - Xcode 27 beta, build 27A5194q
 - iOS/iPadOS 27 SDK
 - Primary physical devices: iPhone 15 Pro Max on iOS 27 beta 1, iPad mini A17 Pro on iPadOS 27 beta 1
-- Primary simulator used here: iPhone 17 Pro Max on iOS 27.0, because this Xcode install does not include an iPhone 15 Pro Max iOS 27 simulator
+- Primary simulators used here: iPhone 15 Pro Max on iOS 27.0 and iPad mini A17 Pro on iPadOS 27.0
 
 ## What Works In This Build
 
@@ -17,17 +17,19 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 - OCR for image attachments through Vision
 - Raw capture preservation before enrichment
 - Local persistence across relaunches
-- Generated title, summary, tags, entities, topics, and relationship suggestions
-- First-class Tags tab with separate Entities and Topics views
-- Tag favorites, rename/merge cleanup, delete-association action, and Collection/List display modes
-- List-mode tags with check-to-complete behavior that archives lightbulbs without deleting them
+- Generated title, summary, behavior profile, facets, circuit suggestions, and relationship suggestions
+- First-class Circuits view with persistent circuit color, symbol, kind, and membership source
+- Entities and topics remain as facets under Settings for rename/merge cleanup and promotion into circuits
+- List circuits use a clean checklist and skip relationship decoration
+- Active feed defaults to a bounded working set instead of every saved bulb
+- Search ranks by text, facets, circuits, attachments, and local meaning signals, including archived matches
+- Archive lifecycle with swipe archive, undo, detail archive/restore, Settings archive browser, restore, and permanent delete
 - Foundation Models availability check with visible local fallback
-- Keyword search and local meaning search fallback
 - Search keyboard dismissal through Done, drag/scroll, and outside-tap focus reset
-- Detail view with raw content, AI metadata, attachments, edit, and delete
-- Adaptive iPad layout with a metadata-aware relationship graph/canvas
+- Detail view with raw content, notes, manual circuit placement, AI profile, attachments, edit, archive, and Around This Bulb
+- Adaptive iPad layout with a circuit sidebar, circuit bulbs, and selected-bulb detail
 - App Intent for adding text through Shortcuts/Siri surfaces where available
-- Share Sheet extension for shared text, URLs, images, and files, with foreground refresh when the main app returns
+- Share Sheet extension for shared text, URLs, images, and files. The extension writes small incoming packets; the main app drains and enriches them on launch/foreground.
 - `lightbulb://capture?text=...` URL capture route
 - iOS 27 launch screen key and app icon assets
 
@@ -45,16 +47,15 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 ## Verified In Simulator
 
 - Built with Xcode 27 beta build 27A5194q.
-- Launched on iPhone 17 Pro Max iOS 27.0 simulator.
-- Created text captures, opened the Photos picker, opened the direct camera UI, checked file import presentation, searched saved items, opened details, edited notes, manually related ideas, deleted, and confirmed persistence after relaunch.
+- Launched on iPhone 15 Pro Max iOS 27.0 simulator.
+- Created text captures, opened the Photos picker, opened the direct camera UI, opened the document picker, searched saved items, opened details, edited notes, manually related ideas, completed a list item, restored it from Archive, and confirmed persistence after relaunch.
 - Confirmed the Share Extension target builds cleanly, is embedded inside the app, and declares activation support for text, URLs, images, and files.
 - Launched on iPad mini A17 Pro iPadOS 27.0 simulator.
-- Checked the adaptive split layout, sidebar, and Map view. The graph nodes stay inside the visible column in portrait.
-- Verified the Tags tab on the iPhone 17 Pro Max simulator: migrated tags, Entities/Topics switcher, tag detail, visible rename, favorite toggle, Collection/List modes, and check-to-archive list behavior.
-- Verified Share Sheet-style external writes refresh when returning to the app. The new shared capture appeared in Inbox, Search, Tags, and Map without force quitting.
-- Verified tag reuse with groceries/shopping-list language. The second capture reused the existing `groceries` topic instead of creating a duplicate shopping tag.
-- Physical iPhone 15 Pro Max was visible to Xcode as `ChrisPhone`, but device build stopped at signing because no development team is selected in the project.
-- Physical iPad mini A17 Pro was not visible to Xcode from this session.
+- Checked the adaptive split layout, toolbar view switcher, and Circuits view. Circuit rows stay readable and list circuits show as checklists.
+- Verified facet management lives under Settings and the Entities/Topics switcher works with generated topics.
+- Verified the custom URL route adds captures after the iOS open confirmation.
+- Verified groceries/shopping-list language creates or reuses a `Groceries` list circuit rather than making relationship noise.
+- Physical-device testing is intentionally left for your iPhone 15 Pro Max and iPad mini A17 Pro after signing is selected locally in Xcode.
 
 ## Run It
 
@@ -63,7 +64,7 @@ cd /Users/christopher/Local/lightbulb-app
 DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer xcodebuild \
   -project Lightbulb.xcodeproj \
   -scheme Lightbulb \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max,OS=27.0' \
+  -destination 'platform=iOS Simulator,name=iPhone 15 Pro Max,OS=27.0' \
   build
 ```
 
@@ -82,21 +83,23 @@ On the iPhone 15 Pro Max:
 - Return to Lightbulb after sharing and confirm the Inbox updates without force quitting.
 - Search for a word from the capture or attachment metadata.
 - Open Search, focus the field, then dismiss the keyboard with Done and by dragging the results.
-- Open Tags, switch between Entities and Topics, rename a test tag, favorite/unfavorite it, and open its detail view.
-- Set a test tag to List mode and check one item. It should leave the active list but remain findable in Search as Completed.
+- Open Circuits and confirm the capture appears in a clear circuit only when the app has enough signal; otherwise it stays in Inbox.
+- Open Settings > Facets, switch between Entities and Topics, rename a test facet, favorite/unfavorite it, and promote one into a circuit.
+- Use a grocery/list circuit and check one item. It should leave the active list but remain findable in Search as Completed.
 - Edit the raw note and save.
 - Add additional notes in the detail view and confirm enrichment updates.
+- Manually add a lightbulb to a circuit from detail and remove it again; the user choice should stick.
 - Use the relationship search field to relate one Lightbulb to another.
-- Delete a test capture.
+- Archive a test capture from Inbox/Search/detail, undo once, then archive again and restore it from Settings > Archive.
 - Force quit and relaunch to confirm persistence.
 - Check the AI status panel for Foundation Models availability.
 
 On the iPad mini A17 Pro:
 
 - Rotate and resize if using Stage Manager.
-- Open the Map tab and confirm nodes stay readable. Relationship lines appear when saved items have suggested relationships.
-- Confirm Map nodes cluster by visible tag/topic labels and still open preview sheets.
-- Open a related item from the graph.
+- Open the Circuits tab and confirm circuit traces and cards stay readable.
+- Confirm idea circuits show Around This Bulb, while list circuits show the clean checklist.
+- Open a related item from Around This Bulb.
 - Confirm the capture sheet and detail editor use the larger screen cleanly.
 
 ## Not In This Pass Yet

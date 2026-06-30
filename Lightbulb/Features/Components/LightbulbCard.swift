@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct LightbulbCard: View {
+    @Environment(LightbulbStore.self) private var store
     let item: LightbulbItem
     var compact = false
 
@@ -27,8 +28,10 @@ struct LightbulbCard: View {
                 }
             }
 
-            if !item.allTags.isEmpty {
-                TagCloud(tags: Array(item.allTags.prefix(compact ? 3 : 6)))
+            if !circuitLabels.isEmpty {
+                CircuitLabelCloud(circuits: circuitLabels)
+            } else if !item.allTags.isEmpty {
+                TagCloud(tags: Array(item.allTags.prefix(compact ? 2 : 4)))
             }
 
             HStack(spacing: 10) {
@@ -55,6 +58,10 @@ struct LightbulbCard: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var circuitLabels: [LightbulbCircuit] {
+        Array(store.circuits(for: item).prefix(compact ? 3 : 5))
+    }
+
     private var iconGradient: LinearGradient {
         LinearGradient(
             colors: [.orange, .yellow.opacity(0.85), .teal.opacity(0.75)],
@@ -78,6 +85,24 @@ struct LightbulbCard: View {
         case .complete: .green
         case .failed: .red
         case .unavailable: .orange
+        }
+    }
+}
+
+private struct CircuitLabelCloud: View {
+    let circuits: [LightbulbCircuit]
+
+    var body: some View {
+        FlowLayout(spacing: 7) {
+            ForEach(circuits) { circuit in
+                Label(circuit.name, systemImage: circuit.symbolName)
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Color(lightbulbCircuitColorName: circuit.colorName).opacity(0.14), in: Capsule())
+                    .foregroundStyle(Color(lightbulbCircuitColorName: circuit.colorName))
+            }
         }
     }
 }

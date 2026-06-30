@@ -7,13 +7,14 @@ struct TagsView: View {
     @State private var sheet: TagsSheet?
     @State private var deleteCandidate: LightbulbTag?
     var onOpenItem: (LightbulbItem) -> Void = { _ in }
-    var onOpenRouteMap: (LightbulbTag) -> Void = { _ in }
+    var onOpenCircuit: (LightbulbCircuit) -> Void = { _ in }
     var onSettings: () -> Void = {}
+    var showsSettingsButton = true
 
     var body: some View {
         List {
             Section {
-                Picker("Tag Type", selection: $selectedType) {
+                Picker("Facet Type", selection: $selectedType) {
                     ForEach(LightbulbTagType.allCases) { type in
                         Text(type.title).tag(type)
                     }
@@ -24,7 +25,7 @@ struct TagsView: View {
                 HStack {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("Filter tags", text: $query)
+                    TextField("Filter facets", text: $query)
                         .textInputAutocapitalization(.never)
                         .lightbulbTextInputSafety()
                         .accessibilityIdentifier("tag-filter-field")
@@ -62,23 +63,25 @@ struct TagsView: View {
         .listStyle(.insetGrouped)
         .scrollDismissesKeyboard(.immediately)
         .background(Color(.systemGroupedBackground))
-        .navigationTitle("Tags")
+        .navigationTitle("Facets")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    onSettings()
-                } label: {
-                    Image(systemName: "gearshape")
+            if showsSettingsButton {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        onSettings()
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("Settings")
+                    .accessibilityIdentifier("settings-button")
                 }
-                .accessibilityLabel("Settings")
-                .accessibilityIdentifier("settings-button")
             }
         }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .detail(let id):
                 NavigationStack {
-                    TagDetailView(tagID: id, onOpenItem: onOpenItem, onOpenRouteMap: onOpenRouteMap)
+                    TagDetailView(tagID: id, onOpenItem: onOpenItem, onOpenCircuit: onOpenCircuit)
                 }
                 .presentationDetents([.large])
             case .rename(let id):
@@ -89,7 +92,7 @@ struct TagsView: View {
             }
         }
         .confirmationDialog(
-            "Delete this tag?",
+            "Delete this facet?",
             isPresented: Binding(
                 get: { deleteCandidate != nil },
                 set: { isPresented in
@@ -101,7 +104,7 @@ struct TagsView: View {
             titleVisibility: .visible,
             presenting: deleteCandidate
         ) { tag in
-            Button("Delete Tag Association", role: .destructive) {
+            Button("Delete Facet Association", role: .destructive) {
                 store.deleteTag(tag)
                 deleteCandidate = nil
             }
@@ -138,9 +141,11 @@ struct TagsView: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button {
-                onOpenRouteMap(tag)
+                if let circuit = store.promoteTagToCircuit(tag) {
+                    onOpenCircuit(circuit)
+                }
             } label: {
-                Label("Show on Map", systemImage: "map")
+                Label("Promote to Circuit", systemImage: "point.3.connected.trianglepath.dotted")
             }
 
             Button {
@@ -237,7 +242,7 @@ private struct TagDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let tagID: UUID
     let onOpenItem: (LightbulbItem) -> Void
-    let onOpenRouteMap: (LightbulbTag) -> Void
+    let onOpenCircuit: (LightbulbCircuit) -> Void
     @State private var isShowingRename = false
 
     var body: some View {
@@ -245,7 +250,7 @@ private struct TagDetailView: View {
             if let tag = store.tag(id: tagID) {
                 tagContent(tag)
             } else {
-                ContentUnavailableView("Tag Missing", systemImage: "tag.slash")
+                ContentUnavailableView("Facet Missing", systemImage: "tag.slash")
             }
         }
     }
@@ -311,20 +316,22 @@ private struct TagDetailView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    onOpenRouteMap(tag)
-                    dismiss()
+                    if let circuit = store.promoteTagToCircuit(tag) {
+                        onOpenCircuit(circuit)
+                        dismiss()
+                    }
                 } label: {
-                    Image(systemName: "map")
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
                 }
-                .accessibilityLabel("Show Tag on Map")
-                .accessibilityIdentifier("show-tag-map-button")
+                .accessibilityLabel("Promote to Circuit")
+                .accessibilityIdentifier("promote-facet-circuit-button")
 
                 Button {
                     isShowingRename = true
                 } label: {
                     Image(systemName: "pencil")
                 }
-                .accessibilityLabel("Rename Tag")
+                .accessibilityLabel("Rename Facet")
                 .accessibilityIdentifier("rename-tag-button")
 
                 Button {
@@ -332,7 +339,7 @@ private struct TagDetailView: View {
                 } label: {
                     Image(systemName: tag.isFavorite ? "star.fill" : "star")
                 }
-                .accessibilityLabel(tag.isFavorite ? "Unfavorite Tag" : "Favorite Tag")
+                .accessibilityLabel(tag.isFavorite ? "Unfavorite Facet" : "Favorite Facet")
 
                 Button {
                     store.setDisplayMode(tag.displayMode == .list ? .collection : .list, for: tag)
@@ -411,7 +418,7 @@ private struct RenameTagView: View {
     var body: some View {
         Form {
             Section {
-                TextField("Tag name", text: $name)
+                TextField("Facet name", text: $name)
                     .textInputAutocapitalization(.words)
                     .focused($isFocused)
                     .submitLabel(.done)
@@ -421,7 +428,7 @@ private struct RenameTagView: View {
                 Text("Renaming to an existing similar tag merges the two sets of lightbulbs.")
             }
         }
-        .navigationTitle("Rename Tag")
+        .navigationTitle("Rename Facet")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {

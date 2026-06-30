@@ -80,7 +80,7 @@ final class ShareViewController: UIViewController {
             countdownLabel.text = "1"
             try await Task.sleep(nanoseconds: 1_000_000_000)
 
-            let savedAttachmentCount = try ShareArchiveWriter().save(draft: draft)
+            let savedAttachmentCount = try ShareQueueWriter().save(draft: draft)
             titleLabel.text = "Saved"
             detailLabel.text = savedAttachmentCount == 0 ? "Captured the shared text or link." : "Captured with \(savedAttachmentCount) attachment\(savedAttachmentCount == 1 ? "" : "s")."
             countdownLabel.text = "✓"
@@ -235,7 +235,7 @@ private struct SharedDraftAttachment {
     var data: Data
 }
 
-private struct ShareArchiveWriter {
+private struct ShareQueueWriter {
     private let appGroupIdentifier = "group.com.cajcodes.lightbulb"
     private let fileManager = FileManager.default
 
@@ -246,8 +246,9 @@ private struct ShareArchiveWriter {
 
         let appDirectory = groupURL.appending(path: "Lightbulb", directoryHint: .isDirectory)
         let attachmentsDirectory = appDirectory.appending(path: "Attachments", directoryHint: .isDirectory)
-        let archiveURL = appDirectory.appending(path: "lightbulbs.json")
+        let incomingDirectory = appDirectory.appending(path: "Incoming", directoryHint: .isDirectory)
         try fileManager.createDirectory(at: attachmentsDirectory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: incomingDirectory, withIntermediateDirectories: true)
 
         let attachments = try draft.attachments.map { attachment in
             try persist(attachment, in: attachmentsDirectory)
@@ -265,22 +266,23 @@ private struct ShareArchiveWriter {
             provenance.append(SharedProvenanceFact(label: "Attachments", value: "\(attachments.count)", inferred: false))
         }
 
-        var archive = try loadArchive(from: archiveURL)
-        let item = SharedLightbulbItem(
+        let capture = SharedIncomingCapture(
             rawText: draft.rawText,
             linkURL: draft.linkURL,
             sourceApp: "Share Sheet",
             sourceURL: draft.linkURL,
             attachments: attachments,
-            enrichmentState: "pending",
-            enrichmentMessage: "Shared capture saved. Open Lightbulb to enrich it.",
             createdAt: now,
-            updatedAt: now,
             provenance: provenance
         )
-        archive.items.insert(item, at: 0)
-        let data = try JSONEncoder.lightbulbShare.encode(archive)
-        try data.write(to: archiveURL, options: [.atomic])
+        let data = try JSONEncoder.lightbulbShare.encode(capture)
+        let finalURL = incomingDirectory.appending(path: "\(capture.id.uuidString).json")
+        let temporaryURL = incomingDirectory.appending(path: "\(capture.id.uuidString).tmp")
+        try data.write(to: temporaryURL, options: [.atomic])
+        if fileManager.fileExists(atPath: finalURL.path(percentEncoded: false)) {
+            try fileManager.removeItem(at: finalURL)
+        }
+        try fileManager.moveItem(at: temporaryURL, to: finalURL)
         return attachments.count
     }
 
@@ -301,13 +303,6 @@ private struct ShareArchiveWriter {
         )
     }
 
-    private func loadArchive(from url: URL) throws -> SharedLightbulbArchive {
-        guard fileManager.fileExists(atPath: url.path(percentEncoded: false)) else {
-            return SharedLightbulbArchive(schemaVersion: 2, items: [])
-        }
-        let data = try Data(contentsOf: url)
-        return try JSONDecoder.lightbulbShare.decode(SharedLightbulbArchive.self, from: data)
-    }
 }
 
 private enum ShareSaveError: LocalizedError {
@@ -318,57 +313,14 @@ private enum ShareSaveError: LocalizedError {
     }
 }
 
-private struct SharedLightbulbArchive: Codable {
-    var schemaVersion: Int
-    var items: [SharedLightbulbItem]
-    var tags: [SharedLightbulbTag] = []
-
-    private enum CodingKeys: String, CodingKey {
-        case schemaVersion
-        case items
-        case tags
-    }
-
-    init(schemaVersion: Int, items: [SharedLightbulbItem], tags: [SharedLightbulbTag] = []) {
-        self.schemaVersion = schemaVersion
-        self.items = items
-        self.tags = tags
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
-        items = try container.decodeIfPresent([SharedLightbulbItem].self, forKey: .items) ?? []
-        tags = try container.decodeIfPresent([SharedLightbulbTag].self, forKey: .tags) ?? []
-    }
-}
-
-private struct SharedLightbulbItem: Codable {
+private struct SharedIncomingCapture: Codable {
     var id = UUID()
     var rawText: String
-    var userTitle = ""
-    var userNotes = ""
-    var isPinned: Bool?
     var linkURL: URL?
     var sourceApp: String
     var sourceURL: URL?
     var attachments: [SharedLightbulbAttachment]
-    var generatedTitle = ""
-    var generatedSummary = ""
-    var generatedTags: [String] = []
-    var extractedEntities: [String] = []
-    var suggestedTopics: [String] = []
-    var entityTagIDs: [UUID]?
-    var topicTagIDs: [UUID]?
-    var relationships: [SharedRelationshipSuggestion] = []
-    var isArchived: Bool?
-    var isCompleted: Bool?
-    var archivedAt: Date?
-    var completedAt: Date?
-    var enrichmentState: String
-    var enrichmentMessage: String
     var createdAt: Date
-    var updatedAt: Date
     var provenance: [SharedProvenanceFact]
 }
 
@@ -382,30 +334,6 @@ private struct SharedLightbulbAttachment: Codable {
     var ocrText = ""
     var imageDescription: String
     var createdAt = Date()
-}
-
-private struct SharedLightbulbTag: Codable {
-    var id: UUID
-    var name: String
-    var normalizedName: String
-    var type: String
-    var isFavorite: Bool
-    var displayMode: String
-    var isArchived: Bool
-    var createdAt: Date
-    var updatedAt: Date
-    var usageCount: Int
-    var aliases: [String]
-}
-
-private struct SharedRelationshipSuggestion: Codable {
-    var id: UUID
-    var targetID: UUID
-    var targetTitle: String
-    var reason: String
-    var strength: Double
-    var accepted: Bool
-    var dismissed: Bool
 }
 
 private struct SharedProvenanceFact: Codable {
