@@ -251,6 +251,39 @@ struct LightbulbDetailView: View {
                 }
             }
 
+            let pendingSuggestions = store.pendingCircuitSuggestions(for: item)
+            if !pendingSuggestions.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Suggested")
+                        .font(.subheadline.weight(.semibold))
+                    ForEach(pendingSuggestions) { suggestion in
+                        HStack(spacing: 10) {
+                            Label(suggestion.circuit.name, systemImage: suggestion.circuit.symbolName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color(lightbulbCircuitColorName: suggestion.circuit.colorName))
+                            Text("\(Int(suggestion.membership.confidence * 100))%")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                store.confirmCircuitSuggestion(suggestion)
+                            } label: {
+                                Label("Confirm", systemImage: "checkmark.circle")
+                            }
+                            .font(.caption.weight(.medium))
+                            Button {
+                                store.rejectCircuitSuggestion(suggestion)
+                            } label: {
+                                Label("Reject", systemImage: "xmark.circle")
+                            }
+                            .font(.caption.weight(.medium))
+                        }
+                        .padding(10)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                }
+            }
+
             HStack {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
@@ -580,30 +613,41 @@ private struct CircuitMembershipPill: View {
     let onRemove: () -> Void
 
     var body: some View {
-        Menu {
-            Button(action: onOpen) {
-                Label("Open Circuit", systemImage: circuit.symbolName)
-            }
-            Button(role: .destructive, action: onRemove) {
-                Label("Remove from Circuit", systemImage: "minus.circle")
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: circuit.symbolName)
-                Text(circuit.name)
-                    .lineLimit(1)
-                if membership?.isLocked == true {
-                    Image(systemName: "lock.fill")
-                        .font(.caption2)
+        VStack(alignment: .leading, spacing: 3) {
+            Menu {
+                Button(action: onOpen) {
+                    Label("Open Circuit", systemImage: circuit.symbolName)
                 }
+                Button(role: .destructive, action: onRemove) {
+                    Label("Remove from Circuit", systemImage: "minus.circle")
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: circuit.symbolName)
+                    Text(circuit.name)
+                        .lineLimit(1)
+                    if membership?.isLocked == true {
+                        Image(systemName: "lock.fill")
+                            .font(.caption2)
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .foregroundStyle(Color(lightbulbCircuitColorName: circuit.colorName))
+                .background(Color(lightbulbCircuitColorName: circuit.colorName).opacity(0.14), in: Capsule())
+                .accessibilityLabel("\(circuit.name), \(membership?.source.label ?? "Circuit")")
             }
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .foregroundStyle(Color(lightbulbCircuitColorName: circuit.colorName))
-            .background(Color(lightbulbCircuitColorName: circuit.colorName).opacity(0.14), in: Capsule())
-            .accessibilityLabel("\(circuit.name), \(membership?.source.label ?? "Circuit")")
+            Text(membershipLabel)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
         }
+    }
+
+    private var membershipLabel: String {
+        guard let membership else { return "Circuit" }
+        if membership.needsConfirmation { return "Needs confirmation" }
+        return membership.source.label
     }
 }
 

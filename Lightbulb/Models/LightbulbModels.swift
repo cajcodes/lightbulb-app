@@ -134,16 +134,19 @@ struct CircuitMembership: Identifiable, Codable, Hashable, Sendable {
     var circuitID: UUID
     var source: CircuitMembershipSource
     var isLocked: Bool
+    var needsConfirmation: Bool
     var confidence: Double
     var createdAt: Date
     var updatedAt: Date
 
     var id: UUID { circuitID }
+    var isConfirmed: Bool { !needsConfirmation }
 
     init(
         circuitID: UUID,
         source: CircuitMembershipSource,
         isLocked: Bool = false,
+        needsConfirmation: Bool = false,
         confidence: Double = 0.7,
         createdAt: Date = .now,
         updatedAt: Date = .now
@@ -151,9 +154,31 @@ struct CircuitMembership: Identifiable, Codable, Hashable, Sendable {
         self.circuitID = circuitID
         self.source = source
         self.isLocked = isLocked
+        self.needsConfirmation = needsConfirmation
         self.confidence = confidence
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case circuitID
+        case source
+        case isLocked
+        case needsConfirmation
+        case confidence
+        case createdAt
+        case updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        circuitID = try container.decode(UUID.self, forKey: .circuitID)
+        source = try container.decodeIfPresent(CircuitMembershipSource.self, forKey: .source) ?? .modelSuggestion
+        isLocked = try container.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
+        needsConfirmation = try container.decodeIfPresent(Bool.self, forKey: .needsConfirmation) ?? false
+        confidence = try container.decodeIfPresent(Double.self, forKey: .confidence) ?? 0.7
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? .now
+        updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
     }
 }
 
@@ -167,6 +192,8 @@ struct LightbulbCircuit: Identifiable, Codable, Hashable, Sendable {
     var isPinned: Bool
     var isArchived: Bool
     var isProposed: Bool
+    var digestSummary: String
+    var digestSignature: String
     var createdAt: Date
     var updatedAt: Date
     var usageCount: Int
@@ -182,6 +209,8 @@ struct LightbulbCircuit: Identifiable, Codable, Hashable, Sendable {
         isPinned: Bool = false,
         isArchived: Bool = false,
         isProposed: Bool = false,
+        digestSummary: String = "",
+        digestSignature: String = "",
         createdAt: Date = .now,
         updatedAt: Date = .now,
         usageCount: Int = 0,
@@ -196,10 +225,49 @@ struct LightbulbCircuit: Identifiable, Codable, Hashable, Sendable {
         self.isPinned = isPinned
         self.isArchived = isArchived
         self.isProposed = isProposed
+        self.digestSummary = digestSummary
+        self.digestSignature = digestSignature
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.usageCount = usageCount
         self.aliases = aliases
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case normalizedName
+        case kind
+        case symbolName
+        case colorName
+        case isPinned
+        case isArchived
+        case isProposed
+        case digestSummary
+        case digestSignature
+        case createdAt
+        case updatedAt
+        case usageCount
+        case aliases
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try container.decodeIfPresent(String.self, forKey: .name)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Untitled Circuit"
+        normalizedName = try container.decodeIfPresent(String.self, forKey: .normalizedName) ?? TagNormalizer.normalized(name)
+        kind = try container.decodeIfPresent(LightbulbCircuitKind.self, forKey: .kind) ?? .idea
+        symbolName = try container.decodeIfPresent(String.self, forKey: .symbolName) ?? Self.defaultSymbol(for: name, kind: kind)
+        colorName = try container.decodeIfPresent(String.self, forKey: .colorName) ?? Self.defaultColorName(for: name)
+        isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        isArchived = try container.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
+        isProposed = try container.decodeIfPresent(Bool.self, forKey: .isProposed) ?? false
+        digestSummary = try container.decodeIfPresent(String.self, forKey: .digestSummary) ?? ""
+        digestSignature = try container.decodeIfPresent(String.self, forKey: .digestSignature) ?? ""
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? .now
+        updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
+        usageCount = try container.decodeIfPresent(Int.self, forKey: .usageCount) ?? 0
+        aliases = try container.decodeIfPresent([String].self, forKey: .aliases) ?? []
     }
 
     nonisolated static func defaultSymbol(for name: String, kind: LightbulbCircuitKind) -> String {
@@ -423,6 +491,29 @@ struct EnrichmentDraft: Codable, Hashable, Sendable {
     var usedFoundationModels: Bool
 }
 
+struct ResurfacedLightbulb: Identifiable, Hashable, Sendable {
+    var item: LightbulbItem
+    var reason: String
+
+    var id: UUID { item.id }
+}
+
+struct PendingCircuitSuggestion: Identifiable, Hashable, Sendable {
+    var item: LightbulbItem
+    var circuit: LightbulbCircuit
+    var membership: CircuitMembership
+
+    var id: String { "\(item.id.uuidString)-\(circuit.id.uuidString)" }
+}
+
+struct SearchMatchContext: Hashable, Sendable {
+    var snippet: String
+    var matchedTerms: [String]
+    var isSemanticOnly: Bool
+
+    static let empty = SearchMatchContext(snippet: "", matchedTerms: [], isSemanticOnly: false)
+}
+
 struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var rawText: String
@@ -448,6 +539,9 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
     var relationships: [RelationshipSuggestion]
     var dismissedRelationshipTargetIDs: [UUID]
     var dismissedCircuitIDs: [UUID]
+    var meaningVector: [Double]
+    var meaningVectorModel: String
+    var resurfacingSuppressedUntil: Date?
     var isArchived: Bool
     var isCompleted: Bool
     var archivedAt: Date?
@@ -483,6 +577,9 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         relationships: [RelationshipSuggestion] = [],
         dismissedRelationshipTargetIDs: [UUID] = [],
         dismissedCircuitIDs: [UUID] = [],
+        meaningVector: [Double] = [],
+        meaningVectorModel: String = "",
+        resurfacingSuppressedUntil: Date? = nil,
         isArchived: Bool = false,
         isCompleted: Bool = false,
         archivedAt: Date? = nil,
@@ -517,6 +614,9 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         self.relationships = relationships
         self.dismissedRelationshipTargetIDs = dismissedRelationshipTargetIDs
         self.dismissedCircuitIDs = dismissedCircuitIDs
+        self.meaningVector = meaningVector
+        self.meaningVectorModel = meaningVectorModel
+        self.resurfacingSuppressedUntil = resurfacingSuppressedUntil
         self.isArchived = isArchived
         self.isCompleted = isCompleted
         self.archivedAt = archivedAt
@@ -553,6 +653,9 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         case relationships
         case dismissedRelationshipTargetIDs
         case dismissedCircuitIDs
+        case meaningVector
+        case meaningVectorModel
+        case resurfacingSuppressedUntil
         case isArchived
         case isCompleted
         case archivedAt
@@ -590,6 +693,9 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         relationships = try container.decodeIfPresent([RelationshipSuggestion].self, forKey: .relationships) ?? []
         dismissedRelationshipTargetIDs = try container.decodeIfPresent([UUID].self, forKey: .dismissedRelationshipTargetIDs) ?? []
         dismissedCircuitIDs = try container.decodeIfPresent([UUID].self, forKey: .dismissedCircuitIDs) ?? []
+        meaningVector = try container.decodeIfPresent([Double].self, forKey: .meaningVector) ?? []
+        meaningVectorModel = try container.decodeIfPresent(String.self, forKey: .meaningVectorModel) ?? ""
+        resurfacingSuppressedUntil = try container.decodeIfPresent(Date.self, forKey: .resurfacingSuppressedUntil)
         isArchived = try container.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
         isCompleted = try container.decodeIfPresent(Bool.self, forKey: .isCompleted) ?? false
         archivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
@@ -627,6 +733,9 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         try container.encode(relationships, forKey: .relationships)
         try container.encode(dismissedRelationshipTargetIDs, forKey: .dismissedRelationshipTargetIDs)
         try container.encode(dismissedCircuitIDs, forKey: .dismissedCircuitIDs)
+        try container.encode(meaningVector, forKey: .meaningVector)
+        try container.encode(meaningVectorModel, forKey: .meaningVectorModel)
+        try container.encodeIfPresent(resurfacingSuppressedUntil, forKey: .resurfacingSuppressedUntil)
         try container.encode(isArchived, forKey: .isArchived)
         try container.encode(isCompleted, forKey: .isCompleted)
         try container.encodeIfPresent(archivedAt, forKey: .archivedAt)

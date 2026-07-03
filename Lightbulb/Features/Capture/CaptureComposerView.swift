@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct CaptureComposerView: View {
     @Environment(LightbulbStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    var preselectedCircuit: LightbulbCircuit? = nil
     @State private var text = ""
     @State private var linkText = ""
     @State private var attachments: [DraftAttachment] = []
@@ -106,6 +107,16 @@ struct CaptureComposerView: View {
                     }
                 }
                 .accessibilityIdentifier("capture-text-editor")
+
+            if let preselectedCircuit {
+                Label(preselectedCircuit.name, systemImage: preselectedCircuit.symbolName)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .foregroundStyle(Color(lightbulbCircuitColorName: preselectedCircuit.colorName))
+                    .background(Color(lightbulbCircuitColorName: preselectedCircuit.colorName).opacity(0.14), in: Capsule())
+                    .accessibilityLabel("Capturing into \(preselectedCircuit.name)")
+            }
 
             HStack(spacing: 10) {
                 Image(systemName: "link")
@@ -241,7 +252,12 @@ struct CaptureComposerView: View {
         defer { isSaving = false }
         let link = normalizedURL(from: linkText)
         do {
-            try await store.capture(text: text, link: link, draftAttachments: attachments)
+            try await store.capture(
+                text: text,
+                link: link,
+                draftAttachments: attachments,
+                preselectedCircuitID: preselectedCircuit?.id
+            )
             dismiss()
         } catch {
             errorText = "Could not save. \(error.localizedDescription)"

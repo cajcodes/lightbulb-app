@@ -20,6 +20,7 @@ final class LightbulbStore {
 
     @ObservationIgnored private let fileManager: FileManager
     @ObservationIgnored private let enrichmentService = EnrichmentService()
+    @ObservationIgnored private let meaningVectorService = MeaningVectorService()
     @ObservationIgnored private let manualRelationshipReason = "Manually related by you."
     @ObservationIgnored private var lastArchiveSignature: ArchiveSignature?
 
@@ -60,36 +61,105 @@ final class LightbulbStore {
         activeCircuits.filter { $0.usageCount > 0 || $0.isPinned }
     }
 
+    func needsDecisionItems() -> [LightbulbItem] {
+        activeItems
+            .filter { item in
+                item.enrichmentState == .failed ||
+                item.circuitMemberships.contains(where: \.needsConfirmation)
+            }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    func timelyItems(limit: Int = 8) -> [LightbulbItem] {
+        let cutoff = Date.now.addingTimeInterval(-2 * 86_400)
+        return Array(
+            activeItems
+                .filter { item in
+                    guard !item.isPinned else { return false }
+                    if item.timeSensitivity == "now" { return true }
+                    return item.timeSensitivity == "soon" && item.createdAt <= cutoff
+                }
+                .sorted { $0.createdAt > $1.createdAt }
+                .prefix(limit)
+        )
+    }
+
+    func recentItems(limit: Int = 24, excluding excludedIDs: Set<UUID> = []) -> [LightbulbItem] {
+        Array(
+            activeItems
+                .filter { !excludedIDs.contains($0.id) }
+                .sorted { $0.createdAt > $1.createdAt }
+                .prefix(limit)
+        )
+    }
+
+    func resurfacedItems(limit: Int = 3, excluding excludedIDs: Set<UUID> = []) -> [ResurfacedLightbulb] {
+        let now = Date.now
+        let recentCutoff = now.addingTimeInterval(-7 * 86_400)
+        let recent = Array(
+            activeItems
+                .filter { $0.createdAt >= recentCutoff || $0.updatedAt >= recentCutoff }
+                .sorted { $0.updatedAt > $1.updatedAt }
+                .prefix(48)
+        )
+        let recentVectors = recent.map(\.meaningVector).filter { !$0.isEmpty }
+        let daySeed = Calendar.current.startOfDay(for: now).timeIntervalSince1970
+        let candidateLimit = max(limit * 80, 240)
+        let candidates = Array(
+            activeItems
+                .filter { item in
+                    !excludedIDs.contains(item.id) &&
+                    !item.isPinned &&
+                    item.createdAt < recentCutoff &&
+                    item.resurfacingSuppressedUntil.map({ $0 > now }) != true
+                }
+                .sorted { lhs, rhs in
+                    let lhsNear = capturedNearThisDate(lhs)
+                    let rhsNear = capturedNearThisDate(rhs)
+                    if lhsNear != rhsNear { return lhsNear }
+                    return lhs.updatedAt > rhs.updatedAt
+                }
+                .prefix(candidateLimit)
+        )
+
+        let scored = candidates.compactMap { item -> (ResurfacedLightbulb, Double)? in
+            let relationship = strongestRecentRelationship(for: item, recentItems: recent)
+            let semanticScore = bestSimilarity(vector: item.meaningVector, against: recentVectors)
+            let anniversaryScore = capturedNearThisDate(item) ? 0.24 : 0
+            let score = max(semanticScore, relationship?.strength ?? 0) + anniversaryScore + deterministicNudge(item.id, seed: daySeed)
+            guard score >= 0.28 else { return nil }
+
+            let reason: String
+            if let relationship, relationship.strength >= semanticScore {
+                reason = "Related to \"\(relationship.title)\" from \(relationship.dateText)."
+            } else if semanticScore >= 0.34, let nearest = nearestRecentItem(toVector: item.meaningVector, recentItems: Array(recent.prefix(16)), excluding: item.id) {
+                reason = "Similar to \"\(nearest.displayTitle)\" from \(nearest.createdAt.formatted(.dateTime.weekday(.wide)))."
+            } else if capturedNearThisDate(item) {
+                reason = "Saved around this date before."
+            } else {
+                reason = "Older bulb with fresh nearby signals."
+            }
+
+            return (ResurfacedLightbulb(item: item, reason: reason), score)
+        }
+
+        return scored
+            .sorted { lhs, rhs in
+                if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
+                return lhs.0.item.createdAt > rhs.0.item.createdAt
+            }
+            .prefix(limit)
+            .map(\.0)
+    }
+
     func activeFeedItems(limit: Int = 48) -> [LightbulbItem] {
-        let active = activeItems
         var result: [LightbulbItem] = []
 
-        appendUnique(active.filter(\.isPinned).sorted { $0.updatedAt > $1.updatedAt }, to: &result)
-        appendUnique(active.sorted { $0.createdAt > $1.createdAt }.prefix(24), to: &result)
-
-        let recentlyActiveCircuitIDs = Set(
-            active
-                .sorted { $0.updatedAt > $1.updatedAt }
-                .prefix(30)
-                .flatMap(\.circuitMemberships)
-                .map(\.circuitID)
-        )
-        let circuitItems = active.filter { item in
-            item.circuitMemberships.contains { recentlyActiveCircuitIDs.contains($0.circuitID) }
-        }
-        appendUnique(circuitItems.sorted { relationshipScore($0) > relationshipScore($1) }.prefix(18), to: &result)
-
-        let resurfacing = active
-            .filter { item in
-                !result.contains(where: { $0.id == item.id }) &&
-                !item.relationships.filter { !$0.dismissed }.isEmpty
-            }
-            .sorted { lhs, rhs in
-                let lhsScore = relationshipScore(lhs) + ageNudge(lhs)
-                let rhsScore = relationshipScore(rhs) + ageNudge(rhs)
-                return lhsScore > rhsScore
-            }
-        appendUnique(resurfacing.prefix(8), to: &result)
+        appendUnique(activeItems.filter(\.isPinned).sorted { $0.updatedAt > $1.updatedAt }, to: &result)
+        appendUnique(needsDecisionItems(), to: &result)
+        appendUnique(timelyItems(), to: &result)
+        appendUnique(recentItems(limit: 30), to: &result)
+        appendUnique(resurfacedItems(limit: 6).map(\.item), to: &result)
 
         return Array(result.prefix(limit))
     }
@@ -105,18 +175,23 @@ final class LightbulbStore {
                 selectedID = nil
                 try save()
             } else {
+                let shouldSaveBeforeRender = activeItems.count <= 2_000
                 reconcileTagsWithItems()
                 reconcileCircuitsWithItems()
                 rebuildRelationships()
                 selectedID = selectedID.flatMap { item(id: $0)?.id } ?? activeItems.first?.id ?? items.first?.id
-                try save()
+                if shouldSaveBeforeRender {
+                    try save()
+                }
             }
             didLoad = true
-            let pendingIDs = items
-                .filter { $0.enrichmentState == .pending }
-                .map(\.id)
-            for id in pendingIDs {
-                await enrich(itemID: id)
+            let pendingIDs = pendingEnrichmentIDs()
+            if !pendingIDs.isEmpty {
+                Task {
+                    for id in pendingIDs {
+                        await enrich(itemID: id)
+                    }
+                }
             }
         } catch {
             lastError = error.localizedDescription
@@ -130,7 +205,8 @@ final class LightbulbStore {
         link: URL?,
         draftAttachments: [DraftAttachment],
         sourceApp: String = "Lightbulb",
-        sourceURL: URL? = nil
+        sourceURL: URL? = nil,
+        preselectedCircuitID: UUID? = nil
     ) async throws -> LightbulbItem {
         isSaving = true
         defer { isSaving = false }
@@ -160,6 +236,19 @@ final class LightbulbStore {
                 updatedAt: now,
                 provenance: provenance
             )
+            if let preselectedCircuitID, circuit(id: preselectedCircuitID) != nil {
+                item.circuitMemberships = [
+                    CircuitMembership(
+                        circuitID: preselectedCircuitID,
+                        source: .capturedInCircuit,
+                        isLocked: true,
+                        needsConfirmation: false,
+                        confidence: 1,
+                        createdAt: now,
+                        updatedAt: now
+                    )
+                ]
+            }
             item.enrichmentMessage = savedAttachments.isEmpty
                 ? "Raw capture saved. Enrichment queued."
                 : "Raw capture saved. Attachment text recognition queued."
@@ -384,8 +473,19 @@ final class LightbulbStore {
         guard !trimmed.isEmpty else {
             return Array(source.sorted { $0.createdAt > $1.createdAt }.prefix(limit ?? source.count))
         }
+        let normalizedQuery = trimmed.lowercased()
+        let queryTerms = Set(enrichmentService.keywords(from: trimmed))
+        let queryVector = meaningVectorService.vector(for: trimmed).values
+        let allowGeneratedSemanticVectors = source.count <= 2_000
         let scored = source.compactMap { item -> (LightbulbItem, Double)? in
-            let score = searchScore(query: trimmed, item: item)
+            let score = searchScore(
+                query: trimmed,
+                normalizedQuery: normalizedQuery,
+                queryTerms: queryTerms,
+                queryVector: queryVector,
+                allowGeneratedSemanticVectors: allowGeneratedSemanticVectors,
+                item: item
+            )
             guard score > 0 else { return nil }
             return (item, score)
         }
@@ -395,6 +495,49 @@ final class LightbulbStore {
             return lhs.0.updatedAt > rhs.0.updatedAt
         }.map(\.0)
         return Array(sorted.prefix(limit ?? sorted.count))
+    }
+
+    func searchMatchContext(query: String, item: LightbulbItem) -> SearchMatchContext {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .empty }
+        let terms = enrichmentService.keywords(from: trimmed)
+        let fields: [(label: String, value: String)] = [
+            ("title", item.displayTitle),
+            ("note", item.rawText),
+            ("notes", item.userNotes),
+            ("summary", item.generatedSummary),
+            ("circuit", circuits(for: item).map(\.name).joined(separator: " ")),
+            ("OCR", item.attachments.map(\.ocrText).joined(separator: " "))
+        ]
+
+        for field in fields where !field.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if field.value.localizedCaseInsensitiveContains(trimmed) {
+                return SearchMatchContext(
+                    snippet: "\(field.label): \(snippet(from: field.value, around: trimmed))",
+                    matchedTerms: [trimmed],
+                    isSemanticOnly: false
+                )
+            }
+            let matched = terms.filter { field.value.localizedCaseInsensitiveContains($0) }
+            if !matched.isEmpty {
+                return SearchMatchContext(
+                    snippet: "\(field.label): \(snippet(from: field.value, around: matched[0]))",
+                    matchedTerms: matched,
+                    isSemanticOnly: false
+                )
+            }
+        }
+
+        let queryVector = meaningVectorService.vector(for: trimmed)
+        let semanticSimilarity = meaningVectorService.similarity(queryVector.values, currentMeaningVector(for: item))
+        if semanticSimilarity >= 0.34 {
+            return SearchMatchContext(
+                snippet: item.generatedSummary.isEmpty ? item.rawText : item.generatedSummary,
+                matchedTerms: [],
+                isSemanticOnly: true
+            )
+        }
+        return .empty
     }
 
     func tag(id: UUID) -> LightbulbTag? {
@@ -432,6 +575,7 @@ final class LightbulbStore {
 
     func circuits(for item: LightbulbItem) -> [LightbulbCircuit] {
         item.circuitMemberships
+            .filter(\.isConfirmed)
             .compactMap { membership in circuit(id: membership.circuitID) }
             .filter { !$0.isArchived }
             .sorted(by: circuitSort)
@@ -441,16 +585,88 @@ final class LightbulbStore {
         item.circuitMemberships.first { $0.circuitID == circuitID }
     }
 
+    func pendingCircuitSuggestions(for item: LightbulbItem) -> [PendingCircuitSuggestion] {
+        item.circuitMemberships
+            .filter(\.needsConfirmation)
+            .compactMap { membership in
+                guard let circuit = circuit(id: membership.circuitID), !circuit.isArchived else { return nil }
+                return PendingCircuitSuggestion(item: item, circuit: circuit, membership: membership)
+            }
+            .sorted { lhs, rhs in
+                if lhs.membership.confidence != rhs.membership.confidence {
+                    return lhs.membership.confidence > rhs.membership.confidence
+                }
+                return lhs.circuit.name.localizedCaseInsensitiveCompare(rhs.circuit.name) == .orderedAscending
+            }
+    }
+
+    func allPendingCircuitSuggestions() -> [PendingCircuitSuggestion] {
+        needsDecisionItems().flatMap(pendingCircuitSuggestions(for:))
+    }
+
+    func confirmCircuitSuggestion(_ suggestion: PendingCircuitSuggestion) {
+        guard let itemIndex = items.firstIndex(where: { $0.id == suggestion.item.id }),
+              let membershipIndex = items[itemIndex].circuitMemberships.firstIndex(where: { $0.circuitID == suggestion.circuit.id }) else {
+            return
+        }
+        items[itemIndex].circuitMemberships[membershipIndex].source = .explicitUser
+        items[itemIndex].circuitMemberships[membershipIndex].isLocked = true
+        items[itemIndex].circuitMemberships[membershipIndex].needsConfirmation = false
+        items[itemIndex].circuitMemberships[membershipIndex].updatedAt = .now
+        items[itemIndex].dismissedCircuitIDs.removeAll { $0 == suggestion.circuit.id }
+        items[itemIndex].updatedAt = .now
+        do {
+            rebuildRelationships()
+            try save()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func rejectCircuitSuggestion(_ suggestion: PendingCircuitSuggestion) {
+        guard let itemIndex = items.firstIndex(where: { $0.id == suggestion.item.id }) else { return }
+        items[itemIndex].circuitMemberships.removeAll { $0.circuitID == suggestion.circuit.id }
+        items[itemIndex].dismissedCircuitIDs = uniqueIDs(items[itemIndex].dismissedCircuitIDs + [suggestion.circuit.id])
+        items[itemIndex].updatedAt = .now
+        do {
+            rebuildRelationships()
+            try save()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func suppressResurfacing(_ item: LightbulbItem) {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[index].resurfacingSuppressedUntil = Date.now.addingTimeInterval(120 * 86_400)
+        items[index].updatedAt = .now
+        do {
+            try save()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
     func items(for circuit: LightbulbCircuit, includeArchived: Bool = false) -> [LightbulbItem] {
         items
             .filter { includeArchived || !$0.isArchived }
             .filter { item in
-                item.circuitMemberships.contains { $0.circuitID == circuit.id }
+                item.circuitMemberships.contains { $0.circuitID == circuit.id && $0.isConfirmed }
             }
             .sorted { lhs, rhs in
                 if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
                 return lhs.createdAt > rhs.createdAt
             }
+    }
+
+    func unfiledItems(limit: Int? = nil) -> [LightbulbItem] {
+        let result = activeItems
+            .filter { item in
+                !item.circuitMemberships.contains(where: \.isConfirmed)
+            }
+            .sorted { $0.createdAt > $1.createdAt }
+        guard let limit else { return result }
+        return Array(result.prefix(limit))
     }
 
     func circuitSearchResults(matching query: String, limit: Int = 8) -> [LightbulbCircuit] {
@@ -582,6 +798,33 @@ final class LightbulbStore {
         }
     }
 
+    func merge(_ source: LightbulbCircuit, into target: LightbulbCircuit) {
+        guard source.id != target.id else { return }
+        mergeCircuit(sourceID: source.id, into: target.id, alias: source.name)
+        do {
+            reconcileCircuitsWithItems()
+            rebuildRelationships()
+            try save()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func archive(_ circuit: LightbulbCircuit) {
+        guard let index = circuits.firstIndex(where: { $0.id == circuit.id }) else { return }
+        circuits[index].isArchived = true
+        circuits[index].updatedAt = .now
+        if focusedCircuitID == circuit.id {
+            focusedCircuitID = nil
+        }
+        do {
+            reconcileCircuitsWithItems()
+            try save()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
     func togglePinned(_ circuit: LightbulbCircuit) {
         guard let index = circuits.firstIndex(where: { $0.id == circuit.id }) else { return }
         circuits[index].isPinned.toggle()
@@ -591,6 +834,13 @@ final class LightbulbStore {
         } catch {
             lastError = error.localizedDescription
         }
+    }
+
+    func circuitDigest(for circuit: LightbulbCircuit) -> String {
+        if let current = self.circuit(id: circuit.id), !current.digestSummary.isEmpty {
+            return current.digestSummary
+        }
+        return deterministicDigest(for: circuit, members: items(for: circuit))
     }
 
     func generateSyntheticLibrary(count: Int) {
@@ -646,6 +896,8 @@ final class LightbulbStore {
                         updatedAt: createdAt
                     )
                 ],
+                enrichmentState: .complete,
+                enrichmentMessage: "Scale-test item generated locally.",
                 createdAt: createdAt,
                 updatedAt: createdAt,
                 provenance: [
@@ -800,13 +1052,17 @@ final class LightbulbStore {
             reconcileCircuitsWithItems()
             rebuildRelationships()
             selectedID = currentSelection.flatMap { item(id: $0)?.id } ?? activeItems.first?.id ?? items.first?.id
-            try save()
+            if activeItems.count <= 2_000 {
+                try save()
+            }
 
-            let pendingIDs = items
-                .filter { $0.enrichmentState == .pending }
-                .map(\.id)
-            for id in pendingIDs {
-                await enrich(itemID: id)
+            let pendingIDs = pendingEnrichmentIDs()
+            if !pendingIDs.isEmpty {
+                Task {
+                    for id in pendingIDs {
+                        await enrich(itemID: id)
+                    }
+                }
             }
         } catch {
             lastError = error.localizedDescription
@@ -820,7 +1076,12 @@ final class LightbulbStore {
         try? save()
 
         let item = items[index]
-        let draft = await enrichmentService.enrich(item: item, allItems: activeItems, existingTags: tags)
+        let draft = await enrichmentService.enrich(
+            item: item,
+            allItems: activeItems,
+            existingTags: tags,
+            existingCircuits: activeCircuits
+        )
         guard let refreshedIndex = items.firstIndex(where: { $0.id == itemID }) else { return }
 
         let entityTagIDs = resolveTagIDs(for: draft.extractedEntities, type: .entity)
@@ -839,6 +1100,7 @@ final class LightbulbStore {
         items[refreshedIndex].enrichmentConfidence = draft.confidence
         items[refreshedIndex].entityTagIDs = entityTagIDs
         items[refreshedIndex].topicTagIDs = topicTagIDs
+        updateMeaningVector(forItemAt: refreshedIndex)
         applyCircuitSuggestions(draft: draft, itemIndex: refreshedIndex)
         items[refreshedIndex].enrichmentState = draft.status
         items[refreshedIndex].enrichmentMessage = draft.statusMessage
@@ -911,8 +1173,13 @@ final class LightbulbStore {
     }
 
     private func rebuildRelationships() {
-        var rebuilt = items
         let activeItems = items.filter { !$0.isArchived }
+        guard activeItems.count <= 2_000 else {
+            pruneRelationshipsForLargeLibrary(activeItems: activeItems)
+            return
+        }
+
+        var rebuilt = items
         let candidateIndex = RelationshipCandidateIndex(items: activeItems)
         for index in rebuilt.indices {
             guard !rebuilt[index].isArchived else { continue }
@@ -924,7 +1191,10 @@ final class LightbulbStore {
             let tombstones = Set(rebuilt[index].dismissedRelationshipTargetIDs)
             let candidates = candidateIndex.candidates(for: rebuilt[index], excluding: tombstones, limit: 60)
                 .filter { !tombstones.contains($0.id) && !isListItem($0) }
-            let suggestions = enrichmentService.relationshipSuggestions(for: rebuilt[index], among: candidates)
+            let suggestions = uniqueRelationshipSuggestions(
+                enrichmentService.relationshipSuggestions(for: rebuilt[index], among: candidates) +
+                semanticRelationshipSuggestions(for: rebuilt[index], among: candidates)
+            )
             var next = suggestions.map { suggestion in
                 if let existing = old.first(where: { $0.targetID == suggestion.targetID }) {
                     if existing.accepted, existing.reason == manualRelationshipReason {
@@ -960,6 +1230,29 @@ final class LightbulbStore {
         items = rebuilt
     }
 
+    private func pruneRelationshipsForLargeLibrary(activeItems: [LightbulbItem]) {
+        let activeIDs = Set(activeItems.map(\.id))
+        var rebuilt = items
+        for index in rebuilt.indices {
+            let tombstones = Set(rebuilt[index].dismissedRelationshipTargetIDs)
+            rebuilt[index].relationships = Array(
+                rebuilt[index].relationships
+                    .filter { relationship in
+                        activeIDs.contains(relationship.targetID) &&
+                        !tombstones.contains(relationship.targetID) &&
+                        !relationship.dismissed &&
+                        (!isListItem(rebuilt[index]) || relationship.accepted)
+                    }
+                    .sorted { lhs, rhs in
+                        if lhs.accepted != rhs.accepted { return lhs.accepted }
+                        return lhs.strength > rhs.strength
+                    }
+                    .prefix(8)
+            )
+        }
+        items = rebuilt
+    }
+
     private func upsertManualRelationship(from itemIndex: Int, to target: LightbulbItem) {
         if let relationshipIndex = items[itemIndex].relationships.firstIndex(where: { $0.targetID == target.id }) {
             items[itemIndex].relationships[relationshipIndex].targetTitle = target.displayTitle
@@ -980,27 +1273,49 @@ final class LightbulbStore {
         }
     }
 
+    private func semanticRelationshipSuggestions(
+        for item: LightbulbItem,
+        among candidates: [LightbulbItem]
+    ) -> [RelationshipSuggestion] {
+        let sourceVector = currentMeaningVector(for: item)
+        guard !sourceVector.isEmpty else { return [] }
+        return candidates.compactMap { candidate -> RelationshipSuggestion? in
+            let similarity = meaningVectorService.similarity(sourceVector, currentMeaningVector(for: candidate))
+            guard similarity >= 0.46 else { return nil }
+            return RelationshipSuggestion(
+                targetID: candidate.id,
+                targetTitle: candidate.displayTitle,
+                reason: "Similar idea in different words.",
+                strength: min(0.82, similarity)
+            )
+        }
+    }
+
+    private func uniqueRelationshipSuggestions(_ suggestions: [RelationshipSuggestion]) -> [RelationshipSuggestion] {
+        var byTarget: [UUID: RelationshipSuggestion] = [:]
+        for suggestion in suggestions {
+            if let existing = byTarget[suggestion.targetID], existing.strength >= suggestion.strength {
+                continue
+            }
+            byTarget[suggestion.targetID] = suggestion
+        }
+        return Array(byTarget.values).sorted { $0.strength > $1.strength }
+    }
+
     private func applyCircuitSuggestions(draft: EnrichmentDraft, itemIndex: Int) {
         guard items.indices.contains(itemIndex) else { return }
-        let locked = items[itemIndex].circuitMemberships.filter { membership in
-            membership.isLocked && circuit(id: membership.circuitID) != nil
+        let preserved = items[itemIndex].circuitMemberships.filter { membership in
+            circuit(id: membership.circuitID) != nil &&
+            (membership.isLocked || membership.source != .modelSuggestion)
         }
         let dismissed = Set(items[itemIndex].dismissedCircuitIDs)
-        var next = locked
-        var proposedNames = draft.suggestedCircuitNames
-        if !draft.proposedCircuitName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            proposedNames.append(draft.proposedCircuitName)
-        }
+        var next = preserved
+        let item = items[itemIndex]
 
-        if proposedNames.isEmpty {
-            proposedNames = inferredCircuitNames(for: items[itemIndex])
-        }
-
-        for name in proposedNames {
-            let kind = inferredCircuitKind(for: name, item: items[itemIndex])
-            let confidence = circuitConfidence(for: name, item: items[itemIndex], draftConfidence: draft.confidence)
-            guard confidence >= 0.62 || kind == .list else { continue }
-            let circuitID = ensureCircuit(named: name, kind: kind)
+        for candidate in circuitAssignmentCandidates(for: item, draft: draft) {
+            let decision = circuitAssignmentDecision(for: candidate, item: item, draftConfidence: draft.confidence)
+            guard decision.tier != .low else { continue }
+            let circuitID = candidate.circuitID ?? ensureCircuit(named: candidate.name, kind: candidate.kind)
             guard !dismissed.contains(circuitID),
                   !next.contains(where: { $0.circuitID == circuitID }) else {
                 continue
@@ -1010,22 +1325,8 @@ final class LightbulbStore {
                     circuitID: circuitID,
                     source: .modelSuggestion,
                     isLocked: false,
-                    confidence: confidence
-                )
-            )
-        }
-
-        for circuit in matchingExistingCircuits(for: items[itemIndex]) {
-            guard !dismissed.contains(circuit.id),
-                  !next.contains(where: { $0.circuitID == circuit.id }) else {
-                continue
-            }
-            next.append(
-                CircuitMembership(
-                    circuitID: circuit.id,
-                    source: .modelSuggestion,
-                    isLocked: false,
-                    confidence: 0.78
+                    needsConfirmation: decision.tier == .medium,
+                    confidence: decision.confidence
                 )
             )
         }
@@ -1043,45 +1344,134 @@ final class LightbulbStore {
                     !items[index].dismissedCircuitIDs.contains(membership.circuitID)
                 }
             )
-
-            let lockedIDs = Set(items[index].circuitMemberships.filter(\.isLocked).map(\.circuitID))
-            let existingIDs = Set(items[index].circuitMemberships.map(\.circuitID))
-            for circuit in matchingExistingCircuits(for: items[index]) {
-                guard !existingIDs.contains(circuit.id),
-                      !lockedIDs.contains(circuit.id),
-                      !items[index].dismissedCircuitIDs.contains(circuit.id) else {
-                    continue
-                }
-                items[index].circuitMemberships.append(
-                    CircuitMembership(
-                        circuitID: circuit.id,
-                        source: .modelSuggestion,
-                        isLocked: false,
-                        confidence: 0.72
-                    )
-                )
-            }
-
-            if items[index].circuitMemberships.isEmpty {
-                for name in inferredCircuitNames(for: items[index]) {
-                    let kind = inferredCircuitKind(for: name, item: items[index])
-                    guard kind == .list || shouldPromoteToCircuit(name) else { continue }
-                    let circuitID = ensureCircuit(named: name, kind: kind)
-                    guard !items[index].dismissedCircuitIDs.contains(circuitID) else { continue }
-                    items[index].circuitMemberships.append(
-                        CircuitMembership(
-                            circuitID: circuitID,
-                            source: .facetBackfill,
-                            isLocked: false,
-                            confidence: kind == .list ? 0.94 : 0.7
-                        )
-                    )
-                }
-            }
         }
 
         recalculateCircuitUsage()
         circuits.sort(by: circuitSort)
+    }
+
+    private func circuitAssignmentCandidates(for item: LightbulbItem, draft: EnrichmentDraft) -> [CircuitAssignmentCandidate] {
+        var candidates: [CircuitAssignmentCandidate] = []
+        var seen = Set<String>()
+
+        func append(name: String, kind: LightbulbCircuitKind? = nil, source: CircuitAssignmentCandidate.Source) {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalized = TagNormalizer.normalized(trimmed)
+            guard !normalized.isEmpty, seen.insert(normalized).inserted else { return }
+            if let circuit = activeCircuits.first(where: { TagNormalizer.areSimilar($0.name, trimmed) || $0.aliases.contains(where: { TagNormalizer.areSimilar($0, trimmed) }) }) {
+                candidates.append(CircuitAssignmentCandidate(name: circuit.name, circuitID: circuit.id, kind: circuit.kind, source: source))
+            } else {
+                candidates.append(CircuitAssignmentCandidate(name: trimmed, circuitID: nil, kind: kind ?? inferredCircuitKind(for: trimmed, item: item), source: source))
+            }
+        }
+
+        for name in draft.suggestedCircuitNames {
+            append(name: name, source: .modelNamed)
+        }
+        if !draft.proposedCircuitName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            append(name: draft.proposedCircuitName, source: .modelProposed)
+        }
+
+        for circuit in activeCircuits {
+            append(name: circuit.name, kind: circuit.kind, source: .existingCircuit)
+        }
+
+        if inferredCircuitKind(for: "Groceries", item: item) == .list {
+            append(name: "Groceries", kind: .list, source: .listSignal)
+        }
+
+        return candidates
+    }
+
+    private func circuitAssignmentDecision(
+        for candidate: CircuitAssignmentCandidate,
+        item: LightbulbItem,
+        draftConfidence: Double
+    ) -> CircuitAssignmentDecision {
+        let nameMatch = candidate.circuitID.flatMap(circuit(id:)).map { circuitNameEvidence(circuit: $0, item: item) } ?? 0
+        let facetMatch = candidate.circuitID.flatMap(circuit(id:)).map { facetEvidence(circuit: $0, item: item) } ?? facetEvidence(name: candidate.name, item: item)
+        let listMatch = candidate.kind == .list && inferredCircuitKind(for: candidate.name, item: item) == .list ? 0.95 : 0
+        let semanticMatch = candidate.circuitID.flatMap { semanticSimilarity(item: item, circuitID: $0) } ?? 0
+
+        var confidence = max(nameMatch, facetMatch, listMatch)
+        if semanticMatch >= 0.62 {
+            confidence = max(confidence, 0.88)
+        } else if semanticMatch >= 0.48 {
+            confidence = max(confidence, 0.68)
+        }
+
+        switch candidate.source {
+        case .modelNamed:
+            confidence = max(confidence, min(0.86, draftConfidence))
+        case .modelProposed:
+            confidence = max(confidence, min(0.72, draftConfidence - 0.08))
+        case .listSignal:
+            confidence = max(confidence, 0.95)
+        case .existingCircuit:
+            break
+        }
+
+        if isGenericCircuitName(candidate.name), listMatch == 0 {
+            if facetMatch == 0, semanticMatch < 0.62 {
+                confidence = min(confidence, 0.56)
+            } else if nameMatch > 0 {
+                confidence = min(confidence, max(0.72, semanticMatch))
+            }
+        }
+
+        // Confidence scale: >=0.82 files silently, 0.62...0.81 asks the user, below 0.62 stays in Inbox.
+        if confidence >= 0.82 {
+            return CircuitAssignmentDecision(tier: .high, confidence: min(1, confidence))
+        }
+        if confidence >= 0.62 {
+            return CircuitAssignmentDecision(tier: .medium, confidence: min(0.81, confidence))
+        }
+        return CircuitAssignmentDecision(tier: .low, confidence: max(0, confidence))
+    }
+
+    private func circuitNameEvidence(circuit: LightbulbCircuit, item: LightbulbItem) -> Double {
+        let normalizedText = TagNormalizer.normalized(item.searchableText)
+        let candidates = [circuit.name] + circuit.aliases
+        guard candidates.contains(where: { containsCircuitPhrase($0, inNormalizedText: normalizedText) }) else {
+            return 0
+        }
+        return isGenericCircuitName(circuit.name) ? 0.58 : 0.9
+    }
+
+    private func facetEvidence(circuit: LightbulbCircuit, item: LightbulbItem) -> Double {
+        facetEvidence(name: circuit.name, item: item)
+    }
+
+    private func facetEvidence(name: String, item: LightbulbItem) -> Double {
+        let values = item.suggestedTopics + item.generatedTags + item.extractedEntities
+        guard values.contains(where: { TagNormalizer.areSimilar($0, name) }) else { return 0 }
+        return isGenericCircuitName(name) ? 0.72 : 0.78
+    }
+
+    private func semanticSimilarity(item: LightbulbItem, circuitID: UUID) -> Double {
+        let vectors = items
+            .filter { !$0.isArchived && $0.id != item.id }
+            .filter { candidate in
+                candidate.circuitMemberships.contains { $0.circuitID == circuitID && $0.isConfirmed }
+            }
+            .prefix(30)
+            .map { currentMeaningVector(for: $0) }
+            .filter { !$0.isEmpty }
+        let centroid = meaningVectorService.centroid(for: vectors)
+        guard !centroid.isEmpty else { return 0 }
+        return meaningVectorService.similarity(currentMeaningVector(for: item), centroid)
+    }
+
+    private func containsCircuitPhrase(_ phrase: String, inNormalizedText normalizedText: String) -> Bool {
+        let normalizedPhrase = TagNormalizer.normalized(phrase)
+        guard !normalizedPhrase.isEmpty else { return false }
+        return " \(normalizedText) ".contains(" \(normalizedPhrase) ")
+    }
+
+    private func isGenericCircuitName(_ name: String) -> Bool {
+        let normalized = TagNormalizer.normalized(name)
+        if normalized.count < 5 { return true }
+        return Self.genericCircuitNames.contains(normalized)
     }
 
     private func deduplicateCircuits() {
@@ -1152,12 +1542,14 @@ final class LightbulbStore {
         circuitID: UUID,
         source: CircuitMembershipSource,
         isLocked: Bool,
-        confidence: Double
+        confidence: Double,
+        needsConfirmation: Bool = false
     ) {
         guard items.indices.contains(itemIndex) else { return }
         if let membershipIndex = items[itemIndex].circuitMemberships.firstIndex(where: { $0.circuitID == circuitID }) {
             items[itemIndex].circuitMemberships[membershipIndex].source = source
             items[itemIndex].circuitMemberships[membershipIndex].isLocked = isLocked
+            items[itemIndex].circuitMemberships[membershipIndex].needsConfirmation = needsConfirmation
             items[itemIndex].circuitMemberships[membershipIndex].confidence = confidence
             items[itemIndex].circuitMemberships[membershipIndex].updatedAt = .now
         } else {
@@ -1166,6 +1558,7 @@ final class LightbulbStore {
                     circuitID: circuitID,
                     source: source,
                     isLocked: isLocked,
+                    needsConfirmation: needsConfirmation,
                     confidence: confidence
                 )
             )
@@ -1195,31 +1588,62 @@ final class LightbulbStore {
     private func recalculateCircuitUsage() {
         var counts: [UUID: Int] = [:]
         for item in activeItems {
-            for membership in item.circuitMemberships {
+            for membership in item.circuitMemberships where membership.isConfirmed {
                 counts[membership.circuitID, default: 0] += 1
             }
         }
+        let shouldRefreshDigests = activeItems.count <= 2_000
         for index in circuits.indices {
             circuits[index].usageCount = counts[circuits[index].id, default: 0]
+            if shouldRefreshDigests {
+                refreshDigest(forCircuitAt: index)
+            } else if circuits[index].kind == .idea, circuits[index].digestSummary.isEmpty {
+                circuits[index].digestSummary = "\(circuits[index].usageCount) bulbs in this circuit."
+                circuits[index].digestSignature = "large-library-\(circuits[index].usageCount)"
+            }
         }
     }
 
-    private func matchingExistingCircuits(for item: LightbulbItem) -> [LightbulbCircuit] {
-        let searchable = item.searchableText
-        let values = item.suggestedTopics + item.generatedTags + item.extractedEntities
-        return activeCircuits.filter { circuit in
-            guard !item.dismissedCircuitIDs.contains(circuit.id) else { return false }
-            if searchable.localizedCaseInsensitiveContains(circuit.name) { return true }
-            if values.contains(where: { TagNormalizer.areSimilar($0, circuit.name) }) { return true }
-            return circuit.aliases.contains { searchable.localizedCaseInsensitiveContains($0) }
+    private func refreshDigest(forCircuitAt index: Int) {
+        guard circuits.indices.contains(index), circuits[index].kind == .idea else {
+            if circuits.indices.contains(index) {
+                circuits[index].digestSummary = ""
+                circuits[index].digestSignature = ""
+            }
+            return
         }
+        let circuit = circuits[index]
+        let members = items(for: circuit)
+        let signature = members
+            .map { "\($0.id.uuidString):\(Int($0.updatedAt.timeIntervalSince1970))" }
+            .joined(separator: "|")
+        guard circuits[index].digestSignature != signature else { return }
+        circuits[index].digestSummary = deterministicDigest(for: circuit, members: members)
+        circuits[index].digestSignature = signature
     }
 
-    private func inferredCircuitNames(for item: LightbulbItem) -> [String] {
-        let values = item.suggestedTopics + item.generatedTags
-        let listNames = values.filter { inferredCircuitKind(for: $0, item: item) == .list }
-        if !listNames.isEmpty { return uniqueStrings(listNames.map(listCircuitName)) }
-        return uniqueStrings(values.filter(shouldPromoteToCircuit))
+    private func deterministicDigest(for circuit: LightbulbCircuit, members: [LightbulbItem]) -> String {
+        guard !members.isEmpty else { return "No bulbs here yet." }
+        if circuit.kind == .list {
+            return "\(members.count) open item\(members.count == 1 ? "" : "s") in this list."
+        }
+        let weekAgo = Date.now.addingTimeInterval(-7 * 86_400)
+        let newCount = members.filter { $0.createdAt >= weekAgo }.count
+        let topics = Dictionary(grouping: members.flatMap { $0.suggestedTopics + $0.generatedTags }.map(TagNormalizer.normalized), by: { $0 })
+            .mapValues(\.count)
+            .filter { !$0.key.isEmpty && !Self.genericCircuitNames.contains($0.key) }
+            .sorted { lhs, rhs in
+                if lhs.value != rhs.value { return lhs.value > rhs.value }
+                return lhs.key < rhs.key
+            }
+            .prefix(2)
+            .map { TagNormalizer.displayName($0.key, type: .topic) }
+
+        let topicText = topics.isEmpty ? "\(members.count) saved bulb\(members.count == 1 ? "" : "s")" : "Mostly \(topics.joined(separator: " and "))"
+        if newCount > 0 {
+            return "\(topicText); \(newCount) new this week."
+        }
+        return "\(topicText); latest saved \(members.first?.createdAt.formatted(.dateTime.month(.abbreviated).day()) ?? "recently")."
     }
 
     private func inferredCircuitKind(for name: String, item: LightbulbItem) -> LightbulbCircuitKind {
@@ -1258,26 +1682,6 @@ final class LightbulbStore {
             return listCircuitName(trimmed)
         }
         return trimmed
-    }
-
-    private func shouldPromoteToCircuit(_ name: String) -> Bool {
-        let normalized = TagNormalizer.normalized(name)
-        guard normalized.count > 3 else { return false }
-        if Self.genericFacetNames.contains(normalized) { return false }
-        if normalized.contains("research") || normalized.contains("project") || normalized.contains("novel") || normalized.contains("book") {
-            return true
-        }
-        if activeCircuits.contains(where: { TagNormalizer.areSimilar($0.name, name) }) {
-            return true
-        }
-        return false
-    }
-
-    private func circuitConfidence(for name: String, item: LightbulbItem, draftConfidence: Double) -> Double {
-        if inferredCircuitKind(for: name, item: item) == .list { return 0.96 }
-        if matchingExistingCircuits(for: item).contains(where: { TagNormalizer.areSimilar($0.name, name) }) { return 0.86 }
-        if shouldPromoteToCircuit(name) { return max(0.66, draftConfidence) }
-        return min(0.58, draftConfidence)
     }
 
     private func uniqueMemberships(_ memberships: [CircuitMembership]) -> [CircuitMembership] {
@@ -1522,6 +1926,18 @@ final class LightbulbStore {
         return result
     }
 
+    private func snippet(from text: String, around term: String) -> String {
+        let clean = text.replacingOccurrences(of: "\n", with: " ")
+        guard let range = clean.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) else {
+            return String(clean.prefix(140))
+        }
+        let lowerBound = clean.index(range.lowerBound, offsetBy: -60, limitedBy: clean.startIndex) ?? clean.startIndex
+        let upperBound = clean.index(range.upperBound, offsetBy: 80, limitedBy: clean.endIndex) ?? clean.endIndex
+        let prefix = lowerBound == clean.startIndex ? "" : "..."
+        let suffix = upperBound == clean.endIndex ? "" : "..."
+        return prefix + String(clean[lowerBound..<upperBound]) + suffix
+    }
+
     private func appendUnique<S: Sequence>(_ source: S, to result: inout [LightbulbItem]) where S.Element == LightbulbItem {
         var seen = Set(result.map(\.id))
         for item in source where seen.insert(item.id).inserted {
@@ -1542,9 +1958,89 @@ final class LightbulbStore {
         return min(0.5, log(days) / 10)
     }
 
-    private func searchScore(query: String, item: LightbulbItem) -> Double {
-        let normalizedQuery = query.lowercased()
-        let queryTerms = Set(enrichmentService.keywords(from: query))
+    private func updateMeaningVector(forItemAt index: Int) {
+        guard items.indices.contains(index) else { return }
+        let vector = meaningVectorService.vector(for: items[index].searchableText)
+        items[index].meaningVector = vector.values
+        items[index].meaningVectorModel = vector.model
+    }
+
+    private func currentMeaningVector(for item: LightbulbItem) -> [Double] {
+        if !item.meaningVector.isEmpty {
+            return item.meaningVector
+        }
+        return meaningVectorService.vector(for: item.searchableText).values
+    }
+
+    private func bestSimilarity(for item: LightbulbItem, against vectors: [[Double]]) -> Double {
+        let vector = currentMeaningVector(for: item)
+        guard !vector.isEmpty else { return 0 }
+        return bestSimilarity(vector: vector, against: vectors)
+    }
+
+    private func bestSimilarity(vector: [Double], against vectors: [[Double]]) -> Double {
+        guard !vector.isEmpty else { return 0 }
+        return vectors.map { meaningVectorService.similarity(vector, $0) }.max() ?? 0
+    }
+
+    private func nearestRecentItem(to item: LightbulbItem, recentItems: [LightbulbItem]) -> LightbulbItem? {
+        let vector = currentMeaningVector(for: item)
+        guard !vector.isEmpty else { return nil }
+        return nearestRecentItem(toVector: vector, recentItems: recentItems, excluding: item.id)
+    }
+
+    private func nearestRecentItem(toVector vector: [Double], recentItems: [LightbulbItem], excluding excludedID: UUID) -> LightbulbItem? {
+        guard !vector.isEmpty else { return nil }
+        return recentItems
+            .filter { $0.id != excludedID && !$0.meaningVector.isEmpty }
+            .map { candidate in
+                (candidate, meaningVectorService.similarity(vector, candidate.meaningVector))
+            }
+            .max { $0.1 < $1.1 }?
+            .0
+    }
+
+    private func strongestRecentRelationship(
+        for item: LightbulbItem,
+        recentItems: [LightbulbItem]
+    ) -> (title: String, strength: Double, dateText: String)? {
+        let recentByID = Dictionary(uniqueKeysWithValues: recentItems.map { ($0.id, $0) })
+        return item.relationships
+            .filter { !$0.dismissed }
+            .compactMap { relationship -> (title: String, strength: Double, dateText: String)? in
+                guard let target = recentByID[relationship.targetID] else { return nil }
+                return (
+                    target.displayTitle,
+                    relationship.strength + (relationship.accepted ? 0.2 : 0),
+                    target.createdAt.formatted(.dateTime.weekday(.wide))
+                )
+            }
+            .max { $0.strength < $1.strength }
+    }
+
+    private func capturedNearThisDate(_ item: LightbulbItem) -> Bool {
+        let calendar = Calendar.current
+        let current = calendar.dateComponents([.month, .day], from: Date.now)
+        let captured = calendar.dateComponents([.month, .day], from: item.createdAt)
+        guard current.month == captured.month else { return false }
+        return abs((current.day ?? 0) - (captured.day ?? 0)) <= 3
+    }
+
+    private func deterministicNudge(_ id: UUID, seed: TimeInterval) -> Double {
+        let value = id.uuidString.unicodeScalars.reduce(Int(seed).magnitude) { partial, scalar in
+            partial &+ UInt(scalar.value)
+        }
+        return Double(value % 100) / 1_000
+    }
+
+    private func searchScore(
+        query: String,
+        normalizedQuery: String,
+        queryTerms: Set<String>,
+        queryVector: [Double],
+        allowGeneratedSemanticVectors: Bool,
+        item: LightbulbItem
+    ) -> Double {
         let searchable = item.searchableText.lowercased()
         var score: Double = 0
 
@@ -1575,6 +2071,16 @@ final class LightbulbStore {
 
         if enrichmentService.matchesMeaning(query: query, item: item) {
             score += 0.9
+        }
+
+        if !queryVector.isEmpty, score < 3.2, (!item.meaningVector.isEmpty || allowGeneratedSemanticVectors) {
+            let itemVector = currentMeaningVector(for: item)
+            let semanticSimilarity = meaningVectorService.similarity(queryVector, itemVector)
+            if semanticSimilarity >= 0.52 {
+                score += 1.4
+            } else if semanticSimilarity >= 0.38 {
+                score += 0.65
+            }
         }
 
         if item.hasAttachment && ["screenshot", "photo", "image", "subtitle", "file"].contains(where: normalizedQuery.contains) {
@@ -1637,21 +2143,9 @@ final class LightbulbStore {
         return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
     }
 
-    private static let genericFacetNames: Set<String> = [
-        "capture flow",
-        "design",
-        "personal note",
-        "personal notes",
-        "web research",
-        "business development",
-        "apple intelligence",
-        "inbox",
-        "idea",
-        "ideas",
-        "misc",
-        "other",
-        "reference",
-        "task"
+    private static let genericCircuitNames: Set<String> = [
+        "shop", "home", "house", "work", "writing", "research", "book", "idea",
+        "ideas", "note", "notes", "task", "todo", "list", "project", "misc", "other"
     ]
 
     private func persist(_ draftAttachments: [DraftAttachment]) async throws -> [LightbulbAttachment] {
@@ -1796,7 +2290,28 @@ final class LightbulbStore {
         items = archive.items.sorted { $0.createdAt > $1.createdAt }
         tags = archive.tags
         circuits = archive.circuits
+        normalizeLoadedScaleTestItems()
         lastArchiveSignature = try archiveSignature()
+    }
+
+    private func normalizeLoadedScaleTestItems() {
+        for index in items.indices where isScaleTestItem(items[index]) && items[index].enrichmentState == .pending {
+            items[index].enrichmentState = .complete
+            items[index].enrichmentMessage = "Scale-test item generated locally."
+        }
+    }
+
+    private func isScaleTestItem(_ item: LightbulbItem) -> Bool {
+        item.provenance.contains { $0.label == "Source" && $0.value == "Scale Test" }
+    }
+
+    private func pendingEnrichmentIDs() -> [UUID] {
+        let limit = activeItems.count > 2_000 ? 25 : 200
+        return items
+            .filter { $0.enrichmentState == .pending && !isScaleTestItem($0) }
+            .sorted { $0.createdAt > $1.createdAt }
+            .prefix(limit)
+            .map(\.id)
     }
 
     private func save() throws {
@@ -1850,6 +2365,31 @@ final class LightbulbStore {
 private struct ArchiveSignature: Equatable {
     var modifiedAt: Date
     var size: Int
+}
+
+private struct CircuitAssignmentCandidate {
+    enum Source {
+        case modelNamed
+        case modelProposed
+        case existingCircuit
+        case listSignal
+    }
+
+    var name: String
+    var circuitID: UUID?
+    var kind: LightbulbCircuitKind
+    var source: Source
+}
+
+private struct CircuitAssignmentDecision {
+    enum Tier {
+        case high
+        case medium
+        case low
+    }
+
+    var tier: Tier
+    var confidence: Double
 }
 
 private struct RelationshipCandidateIndex {

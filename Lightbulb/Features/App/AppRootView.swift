@@ -29,21 +29,33 @@ struct AppRootView: View {
     var body: some View {
         Group {
             if horizontalSizeClass == .regular {
-                NavigationSplitView {
-                    SidebarView(selectedSection: $selectedSection, isShowingCapture: $isShowingCapture, isShowingSettings: $isShowingSettings)
-                } content: {
-                    sectionContent
-                        .navigationTitle(selectedSection.rawValue)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                regularSectionSwitcher
+                if selectedSection == .circuits {
+                    NavigationSplitView {
+                        SidebarView(selectedSection: $selectedSection, isShowingCapture: $isShowingCapture, isShowingSettings: $isShowingSettings)
+                    } detail: {
+                        NavigationStack {
+                            CircuitsView(onOpenItem: openItem) {
+                                isShowingSettings = true
                             }
                         }
-                } detail: {
-                    if let item = store.selectedItem {
-                        LightbulbDetailView(item: item, onOpenItem: openItem, onOpenCircuit: openCircuit)
-                    } else {
-                        EmptyDetailView()
+                    }
+                } else {
+                    NavigationSplitView {
+                        SidebarView(selectedSection: $selectedSection, isShowingCapture: $isShowingCapture, isShowingSettings: $isShowingSettings)
+                    } content: {
+                        sectionContent
+                            .navigationTitle(selectedSection.rawValue)
+                            .toolbar {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    regularSectionSwitcher
+                                }
+                            }
+                    } detail: {
+                        if let item = store.selectedItem {
+                            LightbulbDetailView(item: item, onOpenItem: openItem, onOpenCircuit: openCircuit)
+                        } else {
+                            EmptyDetailView()
+                        }
                     }
                 }
             } else {

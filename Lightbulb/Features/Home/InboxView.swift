@@ -8,6 +8,17 @@ struct InboxView: View {
     @State private var undoArchivedItem: LightbulbItem?
 
     var body: some View {
+        let pinned = pinnedItems
+        let pinnedIDs = Set(pinned.map(\.id))
+        let decisionItems = store.needsDecisionItems().filter { !pinnedIDs.contains($0.id) }
+        let decisionIDs = Set(decisionItems.map(\.id))
+        let timely = store.timelyItems().filter { !pinnedIDs.contains($0.id) && !decisionIDs.contains($0.id) }
+        let timelyIDs = Set(timely.map(\.id))
+        let excludedBeforeRecent = pinnedIDs.union(decisionIDs).union(timelyIDs)
+        let recent = store.recentItems(limit: 24, excluding: excludedBeforeRecent)
+        let recentIDs = Set(recent.map(\.id))
+        let resurfaced = store.resurfacedItems(limit: 3, excluding: excludedBeforeRecent.union(recentIDs))
+
         List {
             Section {
                 localStatusRow
@@ -16,12 +27,20 @@ struct InboxView: View {
                     .listRowBackground(Color.clear)
             }
 
-            if !pinnedItems.isEmpty {
+            if !pinned.isEmpty {
                 Section("Pinned") {
-                    PinnedNotesRow(items: pinnedItems, onOpenItem: onOpenItem)
+                    PinnedNotesRow(items: pinned, onOpenItem: onOpenItem)
                         .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 10, trailing: 0))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
+                }
+            }
+
+            if !decisionItems.isEmpty {
+                Section("Needs a decision") {
+                    ForEach(decisionItems) { item in
+                        decisionRow(item)
+                    }
                 }
             }
 
@@ -34,42 +53,30 @@ struct InboxView: View {
                 }
             }
 
-            Section("Active") {
-                let feedItems = store.activeFeedItems()
-                if feedItems.isEmpty {
+            if !timely.isEmpty {
+                Section("Timely") {
+                    ForEach(timely) { item in
+                        feedRow(item)
+                    }
+                }
+            }
+
+            Section("Recent") {
+                if recent.isEmpty && pinned.isEmpty && decisionItems.isEmpty && timely.isEmpty {
                     ContentUnavailableView("No Lightbulbs Yet", systemImage: "lightbulb", description: Text("Tap New to save a thought instantly."))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                 } else {
-                    ForEach(feedItems) { item in
-                    Button {
-                        onOpenItem(item)
-                    } label: {
-                        LightbulbCard(item: item)
+                    ForEach(recent) { item in
+                        feedRow(item)
                     }
-                    .buttonStyle(.plain)
-                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        Button {
-                            store.togglePinned(item)
-                        } label: {
-                            Label(item.isPinned ? "Unpin" : "Pin", systemImage: item.isPinned ? "pin.slash" : "pin.fill")
-                        }
-                        .tint(.orange)
-                        .accessibilityIdentifier("pin-lightbulb-\(item.id.uuidString)")
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button {
-                            undoArchivedItem = item
-                            store.archive(item)
-                        } label: {
-                            Label("Archive", systemImage: "archivebox")
-                        }
-                        .tint(.blue)
-                        .accessibilityIdentifier("archive-lightbulb-\(item.id.uuidString)")
-                    }
-                    .accessibilityIdentifier("lightbulb-card-\(item.id.uuidString)")
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                }
+            }
+
+            if !resurfaced.isEmpty {
+                Section("Resurfaced") {
+                    ForEach(resurfaced) { surfaced in
+                        resurfacedRow(surfaced)
                     }
                 }
             }
@@ -108,6 +115,128 @@ struct InboxView: View {
 
     private var pinnedItems: [LightbulbItem] {
         store.activeItems.filter(\.isPinned)
+    }
+
+    private func feedRow(_ item: LightbulbItem) -> some View {
+        Button {
+            onOpenItem(item)
+        } label: {
+            LightbulbCard(item: item)
+        }
+        .buttonStyle(.plain)
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                store.togglePinned(item)
+            } label: {
+                Label(item.isPinned ? "Unpin" : "Pin", systemImage: item.isPinned ? "pin.slash" : "pin.fill")
+            }
+            .tint(.orange)
+            .accessibilityIdentifier("pin-lightbulb-\(item.id.uuidString)")
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button {
+                undoArchivedItem = item
+                store.archive(item)
+            } label: {
+                Label("Archive", systemImage: "archivebox")
+            }
+            .tint(.blue)
+            .accessibilityIdentifier("archive-lightbulb-\(item.id.uuidString)")
+        }
+        .accessibilityIdentifier("lightbulb-card-\(item.id.uuidString)")
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+
+    private func resurfacedRow(_ resurfaced: ResurfacedLightbulb) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                onOpenItem(resurfaced.item)
+            } label: {
+                LightbulbCard(item: resurfaced.item)
+            }
+            .buttonStyle(.plain)
+
+            Label(resurfaced.reason, systemImage: "sparkle.magnifyingglass")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                store.togglePinned(resurfaced.item)
+            } label: {
+                Label(resurfaced.item.isPinned ? "Unpin" : "Pin", systemImage: resurfaced.item.isPinned ? "pin.slash" : "pin.fill")
+            }
+            .tint(.orange)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button {
+                store.suppressResurfacing(resurfaced.item)
+            } label: {
+                Label("Not Relevant", systemImage: "eye.slash")
+            }
+            .tint(.gray)
+            Button {
+                undoArchivedItem = resurfaced.item
+                store.archive(resurfaced.item)
+            } label: {
+                Label("Archive", systemImage: "archivebox")
+            }
+            .tint(.blue)
+        }
+        .accessibilityIdentifier("resurfaced-lightbulb-\(resurfaced.item.id.uuidString)")
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+
+    private func decisionRow(_ item: LightbulbItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                onOpenItem(item)
+            } label: {
+                LightbulbCard(item: item, compact: true)
+            }
+            .buttonStyle(.plain)
+
+            ForEach(store.pendingCircuitSuggestions(for: item)) { suggestion in
+                HStack(spacing: 10) {
+                    Label(suggestion.circuit.name, systemImage: suggestion.circuit.symbolName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(lightbulbCircuitColorName: suggestion.circuit.colorName))
+                    Spacer()
+                    Button {
+                        store.confirmCircuitSuggestion(suggestion)
+                    } label: {
+                        Label("Confirm", systemImage: "checkmark.circle")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Confirm \(suggestion.circuit.name)")
+                    Button {
+                        store.rejectCircuitSuggestion(suggestion)
+                    } label: {
+                        Label("Reject", systemImage: "xmark.circle")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Reject \(suggestion.circuit.name)")
+                }
+                .padding(10)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+
+            if item.enrichmentState == .failed {
+                Button {
+                    Task { await store.retryEnrichment(for: item) }
+                } label: {
+                    Label("Retry enrichment", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
     }
 
     private var localStatusRow: some View {

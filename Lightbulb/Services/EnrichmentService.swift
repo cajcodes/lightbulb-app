@@ -2,12 +2,44 @@ import Foundation
 import FoundationModels
 import NaturalLanguage
 
+@Generable(description: "Structured local enrichment for one saved Lightbulb capture.")
+private struct ModelEnrichmentDraft: Sendable {
+    @Guide(description: "One of: idea, task, list item, quote, reference, question, decision, observation, event, contact, other.")
+    var captureKind: String
+    @Guide(description: "One of: buy, create, research, remember, write, contact, visit, watch, decide, none.")
+    var captureIntent: String
+    @Guide(description: "A short useful title. Do not invent facts.")
+    var title: String
+    @Guide(description: "One plain sentence describing what was saved.")
+    var summary: String
+    @Guide(description: "Lower-case keyword tags from the source text.")
+    var tags: [String]
+    @Guide(description: "Reusable topic names. Prefer exact existing topics when they apply.")
+    var topics: [String]
+    @Guide(description: "People, companies, places, products, dates, or project names explicitly present in the source.")
+    var entities: [String]
+    @Guide(description: "Existing circuit names that are clearly useful destinations. Use exact names from the candidate list.")
+    var existingCircuits: [String]
+    @Guide(description: "One durable new circuit name only if the capture clearly belongs in a recurring project/list context. Empty string otherwise.")
+    var proposedCircuit: String
+    @Guide(description: "One of: now, soon, someday, none.")
+    var timeSensitivity: String
+    @Guide(description: "Overall confidence from 0.0 to 1.0.")
+    var confidence: Double
+}
+
 struct EnrichmentService: Sendable {
-    func enrich(item: LightbulbItem, allItems: [LightbulbItem], existingTags: [LightbulbTag]) async -> EnrichmentDraft {
+    func enrich(
+        item: LightbulbItem,
+        allItems: [LightbulbItem],
+        existingTags: [LightbulbTag],
+        existingCircuits: [LightbulbCircuit]
+    ) async -> EnrichmentDraft {
         let fallback = makeLocalDraft(
             for: item,
             allItems: allItems,
             existingTags: existingTags,
+            existingCircuits: existingCircuits,
             statusMessage: "Foundation Models unavailable. Used private local enrichment."
         )
 
@@ -21,38 +53,33 @@ struct EnrichmentService: Sendable {
                 instructions: """
                 You organize private saved ideas. Preserve uncertainty. Do not invent facts.
                 Use existing tags whenever they reasonably apply. Do not create a new tag just to phrase something differently.
-                Return exactly these lines:
-                Kind: one of idea, task, list item, quote, reference, question, decision, observation, event, contact, other
-                Intent: one of buy, create, research, remember, write, contact, visit, watch, decide, none
-                Title: short title
-                Summary: one sentence
-                Tags: comma separated lower-case tags
-                Topics: comma separated topics
-                Entities: comma separated people, companies, places, products, dates, or projects found in the source
-                Existing Circuits: comma separated existing circuit names that are clearly useful destinations, or none
-                Proposed Circuit: one concise circuit name only when the bulb clearly belongs in a durable project/list context, otherwise none
-                Time Sensitivity: now, soon, someday, or none
-                Confidence: number from 0.0 to 1.0
+                Use candidate circuits only when the source gives clear evidence.
+                A wrong circuit is worse than leaving the capture in Inbox.
                 """
             )
 
-            let response = try await session.respond(to: prompt(for: item, existingTags: existingTags))
-            let parsed = parseModelResponse(response.content, fallback: fallback)
-            if parsed.generatedTitle.isEmpty || parsed.generatedSummary.isEmpty {
+            let response = try await session.respond(
+                to: prompt(for: item, existingTags: existingTags, existingCircuits: existingCircuits),
+                generating: ModelEnrichmentDraft.self
+            )
+            let parsed = response.content
+            let title = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let summary = parsed.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+            if title.isEmpty || summary.isEmpty {
                 return fallback
             }
             return EnrichmentDraft(
-                generatedTitle: parsed.generatedTitle,
-                generatedSummary: parsed.generatedSummary,
-                generatedTags: parsed.generatedTags,
-                extractedEntities: parsed.extractedEntities,
-                suggestedTopics: parsed.suggestedTopics,
-                captureKind: parsed.captureKind,
-                captureIntent: parsed.captureIntent,
-                timeSensitivity: parsed.timeSensitivity,
-                suggestedCircuitNames: parsed.suggestedCircuitNames,
-                proposedCircuitName: parsed.proposedCircuitName,
-                confidence: parsed.confidence,
+                generatedTitle: title,
+                generatedSummary: summary,
+                generatedTags: cleanedList(parsed.tags, fallback: fallback.generatedTags),
+                extractedEntities: cleanedList(parsed.entities, fallback: fallback.extractedEntities),
+                suggestedTopics: cleanedList(parsed.topics, fallback: fallback.suggestedTopics),
+                captureKind: normalizedProfileValue(parsed.captureKind, fallback: fallback.captureKind),
+                captureIntent: normalizedProfileValue(parsed.captureIntent, fallback: fallback.captureIntent),
+                timeSensitivity: normalizedProfileValue(parsed.timeSensitivity, fallback: fallback.timeSensitivity),
+                suggestedCircuitNames: cleanedList(parsed.existingCircuits, fallback: []),
+                proposedCircuitName: normalizedOptionalValue(parsed.proposedCircuit, fallback: ""),
+                confidence: min(1, max(0, parsed.confidence)),
                 status: .complete,
                 statusMessage: "Enriched with Apple Foundation Models on this device.",
                 usedFoundationModels: true
@@ -62,6 +89,7 @@ struct EnrichmentService: Sendable {
                 for: item,
                 allItems: allItems,
                 existingTags: existingTags,
+                existingCircuits: existingCircuits,
                 statusMessage: "Foundation Models could not complete in this beta run. Used private local enrichment."
             )
         }
@@ -71,6 +99,7 @@ struct EnrichmentService: Sendable {
         for item: LightbulbItem,
         allItems: [LightbulbItem],
         existingTags: [LightbulbTag] = [],
+        existingCircuits: [LightbulbCircuit] = [],
         statusMessage: String
     ) -> EnrichmentDraft {
         let notes = item.userNotes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -98,14 +127,26 @@ struct EnrichmentService: Sendable {
             let summaryBase = text.isEmpty ? "An attachment-first capture saved for later review." : text
             summary = summarize(summaryBase)
         }
-        let topics = inferTopics(from: tokens, text: text)
+        let topics = inferTopics(from: tokens, text: text, existingTags: existingTags, allItems: allItems)
         let entities = extractEntities(from: [item.rawText, item.userNotes, attachmentText].joined(separator: " "))
         let tags = resolvedKeywords(Array(tokens.prefix(8)), existingTags: existingTags)
-        let resolvedTopics = resolve(topics.isEmpty ? ["Inbox"] : topics, as: .topic, existingTags: existingTags)
+        let resolvedTopics = resolve(topics, as: .topic, existingTags: existingTags)
         let resolvedEntities = resolve(entities, as: .entity, existingTags: existingTags)
         let kind = inferKind(from: text, hasAttachments: !item.attachments.isEmpty)
         let intent = inferIntent(from: text)
-        let circuitNames = inferCircuitNames(from: text, topics: resolvedTopics, intent: intent)
+        let circuitNames = inferCircuitNames(
+            from: text,
+            topics: resolvedTopics,
+            intent: intent,
+            existingCircuits: existingCircuits
+        )
+        let confidence = localConfidence(
+            text: text,
+            topics: resolvedTopics,
+            entities: resolvedEntities,
+            circuitNames: circuitNames,
+            intent: intent
+        )
 
         return EnrichmentDraft(
             generatedTitle: title.isEmpty ? "Untitled Lightbulb" : title,
@@ -118,7 +159,7 @@ struct EnrichmentService: Sendable {
             timeSensitivity: inferTimeSensitivity(from: text),
             suggestedCircuitNames: circuitNames,
             proposedCircuitName: circuitNames.first ?? "",
-            confidence: circuitNames.isEmpty ? 0.52 : 0.76,
+            confidence: confidence,
             status: .unavailable,
             statusMessage: statusMessage,
             usedFoundationModels: false
@@ -174,7 +215,7 @@ struct EnrichmentService: Sendable {
         let overlap = queryTerms.intersection(itemTerms)
         if !overlap.isEmpty { return true }
 
-        let queryTopics = Set(inferTopics(from: Array(queryTerms), text: query))
+        let queryTopics = Set(inferTopics(from: Array(queryTerms), text: query, existingTags: [], allItems: []))
         let itemTopics = Set(item.suggestedTopics)
         return !queryTopics.intersection(itemTopics).isEmpty
     }
@@ -197,7 +238,11 @@ struct EnrichmentService: Sendable {
         return Array(NSOrderedSet(array: terms)) as? [String] ?? terms
     }
 
-    private func prompt(for item: LightbulbItem, existingTags: [LightbulbTag]) -> String {
+    private func prompt(
+        for item: LightbulbItem,
+        existingTags: [LightbulbTag],
+        existingCircuits: [LightbulbCircuit]
+    ) -> String {
         let attachmentText = item.attachments.map { attachment in
             """
             Attachment: \(attachment.originalName)
@@ -217,7 +262,7 @@ struct EnrichmentService: Sendable {
             .prefix(20)
             .map { "\($0.id.uuidString): \($0.name)" }
             .joined(separator: "\n")
-        let candidateCircuits = relevantCircuitNames(for: item, existingTags: existingTags)
+        let candidateCircuits = relevantCircuitNames(for: item, existingCircuits: existingCircuits)
             .prefix(12)
             .joined(separator: "\n")
 
@@ -246,6 +291,14 @@ struct EnrichmentService: Sendable {
         Attachments:
         \(attachmentText.isEmpty ? "none" : attachmentText)
         """
+    }
+
+    private func cleanedList(_ values: [String], fallback: [String]) -> [String] {
+        let cleaned = values
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.localizedCaseInsensitiveContains("none") }
+        let unique = Array(NSOrderedSet(array: cleaned)) as? [String] ?? cleaned
+        return unique.isEmpty ? fallback : unique
     }
 
     private func resolve(_ values: [String], as type: LightbulbTagType, existingTags: [LightbulbTag]) -> [String] {
@@ -359,7 +412,7 @@ struct EnrichmentService: Sendable {
         let lower = text.lowercased()
         if lower.contains("\"") || lower.contains("quote") { return "quote" }
         if lower.contains("?") { return "question" }
-        if lower.contains("buy ") || lower.contains("pick up") || lower.contains("milk") || lower.contains("eggs") { return "list item" }
+        if hasListSignals(in: lower) { return "list item" }
         if lower.contains("todo") || lower.contains("call ") || lower.contains("email ") || lower.contains("finish ") { return "task" }
         if lower.contains("decided") || lower.contains("decision") { return "decision" }
         if lower.contains("article") || lower.contains("http") || lower.contains("research") { return "reference" }
@@ -369,7 +422,7 @@ struct EnrichmentService: Sendable {
 
     private func inferIntent(from text: String) -> String {
         let lower = text.lowercased()
-        if lower.contains("buy ") || lower.contains("pick up") { return "buy" }
+        if hasListSignals(in: lower) { return "buy" }
         if lower.contains("write") || lower.contains("novel") || lower.contains("character") { return "write" }
         if lower.contains("research") || lower.contains("article") || lower.contains("look up") { return "research" }
         if lower.contains("call ") || lower.contains("email ") || lower.contains("text ") { return "contact" }
@@ -383,39 +436,53 @@ struct EnrichmentService: Sendable {
     private func inferTimeSensitivity(from text: String) -> String {
         let lower = text.lowercased()
         if lower.contains("today") || lower.contains("now") || lower.contains("asap") { return "now" }
-        if lower.contains("tomorrow") || lower.contains("next week") || lower.contains("soon") { return "soon" }
+        if lower.contains("tomorrow") || lower.contains("next week") || lower.contains("this week") || lower.contains("soon") { return "soon" }
         return "someday"
     }
 
-    private func inferCircuitNames(from text: String, topics: [String], intent: String) -> [String] {
-        let lower = text.lowercased()
-        if intent == "buy" || lower.contains("grocery") || lower.contains("groceries") || lower.contains("milk") || lower.contains("eggs") {
-            return ["Groceries"]
+    private func inferCircuitNames(
+        from text: String,
+        topics: [String],
+        intent: String,
+        existingCircuits: [LightbulbCircuit]
+    ) -> [String] {
+        let normalizedText = TagNormalizer.normalized(text)
+        var names: [String] = []
+
+        for circuit in existingCircuits where !circuit.isArchived && !circuit.isProposed {
+            let candidates = [circuit.name] + circuit.aliases
+            if candidates.contains(where: { containsPhrase($0, inNormalizedText: normalizedText) }) {
+                names.append(circuit.name)
+                continue
+            }
+            if topics.contains(where: { TagNormalizer.areSimilar($0, circuit.name) }) {
+                names.append(circuit.name)
+            }
         }
-        if lower.contains("black harbour") {
-            return ["Black Harbour"]
+
+        if names.isEmpty, intent == "buy" || hasListSignals(in: text.lowercased()) {
+            if let existingList = existingCircuits.first(where: { circuit in
+                circuit.kind == .list &&
+                (TagNormalizer.areSimilar(circuit.name, "Groceries") ||
+                 circuit.aliases.contains { TagNormalizer.areSimilar($0, "Groceries") })
+            }) {
+                names.append(existingList.name)
+            } else {
+                names.append("Groceries")
+            }
         }
-        if lower.contains("lightbulb") && (lower.contains("research") || lower.contains("app")) {
-            return ["Lightbulb research"]
-        }
-        return topics.filter { topic in
-            let normalized = TagNormalizer.normalized(topic)
-            return normalized.contains("research") ||
-                normalized.contains("project") ||
-                normalized.contains("novel") ||
-                normalized.contains("book")
-        }
+
+        return Array(NSOrderedSet(array: names)) as? [String] ?? names
     }
 
-    private func relevantCircuitNames(for item: LightbulbItem, existingTags: [LightbulbTag]) -> [String] {
-        let text = item.searchableText
-        let candidates = existingTags
-            .filter { !$0.isArchived && ($0.isFavorite || $0.displayMode == .list || $0.usageCount > 1) }
-            .filter { tag in
-                text.localizedCaseInsensitiveContains(tag.name) ||
-                    item.generatedTags.contains { TagNormalizer.areSimilar($0, tag.name) } ||
-                    item.suggestedTopics.contains { TagNormalizer.areSimilar($0, tag.name) } ||
-                    item.extractedEntities.contains { TagNormalizer.areSimilar($0, tag.name) }
+    private func relevantCircuitNames(for item: LightbulbItem, existingCircuits: [LightbulbCircuit]) -> [String] {
+        let normalizedText = TagNormalizer.normalized(item.searchableText)
+        let values = item.generatedTags + item.suggestedTopics + item.extractedEntities
+        let candidates = existingCircuits
+            .filter { !$0.isArchived && !$0.isProposed }
+            .filter { circuit in
+                ([circuit.name] + circuit.aliases).contains { containsPhrase($0, inNormalizedText: normalizedText) } ||
+                    values.contains { TagNormalizer.areSimilar($0, circuit.name) }
             }
             .map(\.name)
         return Array(NSOrderedSet(array: candidates)) as? [String] ?? candidates
@@ -436,23 +503,96 @@ struct EnrichmentService: Sendable {
         return trimmed
     }
 
-    private func inferTopics(from tokens: [String], text: String) -> [String] {
-        let joined = Set(tokens)
+    private func inferTopics(
+        from tokens: [String],
+        text: String,
+        existingTags: [LightbulbTag],
+        allItems: [LightbulbItem]
+    ) -> [String] {
+        let tokenSet = Set(tokens)
         var topics: [String] = []
-        func add(_ topic: String, when terms: [String]) {
-            if terms.contains(where: { joined.contains($0) || text.localizedCaseInsensitiveContains($0) }) {
-                topics.append(topic)
+
+        for tag in existingTags where tag.type == .topic && !tag.isArchived {
+            let candidates = [tag.name] + tag.aliases
+            if candidates.contains(where: { candidate in
+                let parts = TagNormalizer.normalized(candidate).split(separator: " ").map(String.init)
+                return !parts.isEmpty && parts.allSatisfy { tokenSet.contains($0) || text.localizedCaseInsensitiveContains($0) }
+            }) {
+                topics.append(tag.name)
             }
         }
-        add("Apple Intelligence", when: ["foundation", "model", "apple", "intelligence", "siri", "shortcut"])
-        add("Capture Flow", when: ["capture", "inbox", "attachment", "screenshot", "quick", "save"])
-        add("Web Research", when: ["safari", "link", "article", "website", "portfolio", "browser"])
-        add("Business Development", when: ["client", "outreach", "job", "audit", "proposal", "portfolio"])
-        add("Personal Notes", when: ["medical", "journal", "private", "family", "appointment"])
-        add("Design", when: ["ux", "design", "interface", "layout", "glass", "ipad", "iphone"])
-        add("groceries", when: ["grocery", "groceries", "milk", "eggs", "coffee", "beans", "shopping", "supermarket"])
-        add("todo", when: ["todo", "task", "call", "email", "buy", "pick", "finish", "remember"])
+
+        if topics.count < 4 {
+            let repeatedTerms = frequentTerms(near: tokenSet, allItems: allItems)
+            topics.append(contentsOf: repeatedTerms.map { TagNormalizer.displayName($0, type: .topic) })
+        }
+
+        if hasListSignals(in: text.lowercased()) {
+            topics.append("groceries")
+        }
+        if tokenSet.contains("todo") || tokenSet.contains("task") {
+            topics.append("todo")
+        }
+
         return Array(NSOrderedSet(array: topics)) as? [String] ?? topics
+    }
+
+    private func frequentTerms(near tokenSet: Set<String>, allItems: [LightbulbItem]) -> [String] {
+        guard !tokenSet.isEmpty else { return [] }
+        var counts: [String: Int] = [:]
+        for item in allItems.prefix(500) {
+            let itemTerms = Set(keywords(from: item.searchableText))
+            guard !tokenSet.intersection(itemTerms).isEmpty else { continue }
+            for value in item.suggestedTopics + item.generatedTags {
+                let normalized = TagNormalizer.normalized(value)
+                guard !normalized.isEmpty, !Self.genericTopics.contains(normalized) else { continue }
+                counts[value, default: 0] += 1
+            }
+        }
+        return counts
+            .sorted { lhs, rhs in
+                if lhs.value != rhs.value { return lhs.value > rhs.value }
+                return lhs.key.localizedCaseInsensitiveCompare(rhs.key) == .orderedAscending
+            }
+            .prefix(3)
+            .map(\.key)
+    }
+
+    private func localConfidence(
+        text: String,
+        topics: [String],
+        entities: [String],
+        circuitNames: [String],
+        intent: String
+    ) -> Double {
+        var confidence = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.36 : 0.52
+        if !entities.isEmpty { confidence += 0.08 }
+        if !topics.isEmpty { confidence += 0.08 }
+        if !circuitNames.isEmpty { confidence += 0.12 }
+        if intent != "remember" { confidence += 0.06 }
+        return min(0.82, confidence)
+    }
+
+    private func hasListSignals(in lowercasedText: String) -> Bool {
+        let signals = [
+            "buy", "pick up", "pickup", "shopping", "grocery", "groceries",
+            "supermarket", "market", "list", "need to get"
+        ]
+        let groceryItems = [
+            "milk", "eggs", "coffee", "bread", "bananas", "beans",
+            "paper towels", "cheese", "butter", "rice", "pasta"
+        ]
+        if signals.contains(where: { lowercasedText.contains($0) }) { return true }
+        return groceryItems.contains { item in
+            lowercasedText.range(of: #"(^|\W)\#(NSRegularExpression.escapedPattern(for: item))(\W|$)"#, options: .regularExpression) != nil
+        }
+    }
+
+    private func containsPhrase(_ phrase: String, inNormalizedText normalizedText: String) -> Bool {
+        let normalizedPhrase = TagNormalizer.normalized(phrase)
+        guard !normalizedPhrase.isEmpty else { return false }
+        let paddedText = " \(normalizedText) "
+        return paddedText.contains(" \(normalizedPhrase) ")
     }
 
     private func extractEntities(from text: String) -> [String] {
@@ -483,4 +623,95 @@ struct EnrichmentService: Sendable {
         "have", "has", "had", "been", "will", "just", "like", "need", "notes", "note",
         "idea", "ideas", "lightbulb", "saved", "save", "later", "make", "using", "used"
     ]
+
+    private static let genericTopics: Set<String> = [
+        "inbox", "capture", "note", "notes", "idea", "ideas", "task", "todo", "other", "reference"
+    ]
+}
+
+struct MeaningVector: Hashable, Sendable {
+    var values: [Double]
+    var model: String
+}
+
+struct MeaningVectorService {
+    private let fallbackDimension = 96
+    private let fallbackModel = "lightbulb-keyword-96-v1"
+
+    func vector(for text: String) -> MeaningVector {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return MeaningVector(values: [], model: fallbackModel)
+        }
+
+        if let embedding = NLEmbedding.sentenceEmbedding(for: .english),
+           let vector = embedding.vector(for: trimmed),
+           !vector.isEmpty {
+            return MeaningVector(
+                values: normalized(vector),
+                model: "nl-sentence-en-\(embedding.revision)-\(embedding.dimension)"
+            )
+        }
+
+        return MeaningVector(values: hashedVector(for: trimmed), model: fallbackModel)
+    }
+
+    func similarity(_ lhs: [Double], _ rhs: [Double]) -> Double {
+        guard lhs.count == rhs.count, !lhs.isEmpty else { return 0 }
+        var dot = 0.0
+        var lhsNorm = 0.0
+        var rhsNorm = 0.0
+        for index in lhs.indices {
+            dot += lhs[index] * rhs[index]
+            lhsNorm += lhs[index] * lhs[index]
+            rhsNorm += rhs[index] * rhs[index]
+        }
+        guard lhsNorm > 0, rhsNorm > 0 else { return 0 }
+        return dot / (sqrt(lhsNorm) * sqrt(rhsNorm))
+    }
+
+    func centroid(for vectors: [[Double]]) -> [Double] {
+        guard let first = vectors.first, !first.isEmpty else { return [] }
+        var totals = Array(repeating: 0.0, count: first.count)
+        var count = 0.0
+        for vector in vectors where vector.count == first.count {
+            for index in vector.indices {
+                totals[index] += vector[index]
+            }
+            count += 1
+        }
+        guard count > 0 else { return [] }
+        return normalized(totals.map { $0 / count })
+    }
+
+    private func hashedVector(for text: String) -> [Double] {
+        let terms = text.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count > 2 }
+        guard !terms.isEmpty else { return [] }
+
+        var vector = Array(repeating: 0.0, count: fallbackDimension)
+        for term in terms {
+            let hash = stableHash(term)
+            let index = abs(hash) % fallbackDimension
+            let sign = hash.isMultiple(of: 2) ? 1.0 : -1.0
+            vector[index] += sign
+        }
+        return normalized(vector)
+    }
+
+    private func stableHash(_ value: String) -> Int {
+        var hash = 2_166_136_261
+        for scalar in value.unicodeScalars {
+            hash ^= Int(scalar.value)
+            hash = hash &* 16_777_619
+        }
+        return hash
+    }
+
+    private func normalized(_ vector: [Double]) -> [Double] {
+        let norm = sqrt(vector.reduce(0) { $0 + $1 * $1 })
+        guard norm > 0 else { return vector }
+        return vector.map { $0 / norm }
+    }
 }

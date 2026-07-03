@@ -6,8 +6,8 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 
 - Xcode 27 beta, build 27A5194q
 - iOS/iPadOS 27 SDK
-- Primary physical devices: iPhone 15 Pro Max on iOS 27 beta 1, iPad mini A17 Pro on iPadOS 27 beta 1
-- Primary simulators used here: iPhone 15 Pro Max on iOS 27.0 and iPad mini A17 Pro on iPadOS 27.0
+- Primary physical devices: iPhone 15 Pro Max on iOS 27 beta 2, iPad mini (A17 Pro) on iPadOS 27 beta 2
+- Primary simulators used here: iPhone 15 Pro Max on iOS 27.0 and iPad mini (A17 Pro) on iPadOS 27.0
 
 ## What Works In This Build
 
@@ -18,11 +18,14 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 - Raw capture preservation before enrichment
 - Local persistence across relaunches
 - Generated title, summary, behavior profile, facets, circuit suggestions, and relationship suggestions
+- Structured Foundation Models enrichment with deterministic local fallback when Apple Intelligence is unavailable
+- Persisted local meaning vectors for search, relationships, resurfacing, and conservative circuit assignment
 - First-class Circuits view with persistent circuit color, symbol, kind, and membership source
+- Circuit suggestions use a visible confirmation state when confidence is medium
 - Entities and topics remain as facets under Settings for rename/merge cleanup and promotion into circuits
 - List circuits use a clean checklist and skip relationship decoration
-- Active feed defaults to a bounded working set instead of every saved bulb
-- Search ranks by text, facets, circuits, attachments, and local meaning signals, including archived matches
+- Inbox separates pinned, decisions, timely captures, recent captures, and resurfaced older bulbs with reasons
+- Search ranks by text, facets, circuits, attachments, and local meaning signals, including archived matches, scoped filters, circuit hits, and match context
 - Archive lifecycle with swipe archive, undo, detail archive/restore, Settings archive browser, restore, and permanent delete
 - Foundation Models availability check with visible local fallback
 - Search keyboard dismissal through Done, drag/scroll, and outside-tap focus reset
@@ -50,12 +53,12 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 - Launched on iPhone 15 Pro Max iOS 27.0 simulator.
 - Created text captures, opened the Photos picker, opened the direct camera UI, opened the document picker, searched saved items, opened details, edited notes, manually related ideas, completed a list item, restored it from Archive, and confirmed persistence after relaunch.
 - Confirmed the Share Extension target builds cleanly, is embedded inside the app, and declares activation support for text, URLs, images, and files.
-- Launched on iPad mini A17 Pro iPadOS 27.0 simulator.
+- Launched on iPad mini (A17 Pro) iPadOS 27.0 simulator.
 - Checked the adaptive split layout, toolbar view switcher, and Circuits view. Circuit rows stay readable and list circuits show as checklists.
 - Verified facet management lives under Settings and the Entities/Topics switcher works with generated topics.
 - Verified the custom URL route adds captures after the iOS open confirmation.
 - Verified groceries/shopping-list language creates or reuses a `Groceries` list circuit rather than making relationship noise.
-- Physical-device testing is intentionally left for your iPhone 15 Pro Max and iPad mini A17 Pro after signing is selected locally in Xcode.
+- Physical-device testing is intentionally left for your iPhone 15 Pro Max and iPad mini (A17 Pro) after signing is selected locally in Xcode.
 
 ## Run It
 
@@ -83,7 +86,10 @@ On the iPhone 15 Pro Max:
 - Return to Lightbulb after sharing and confirm the Inbox updates without force quitting.
 - Search for a word from the capture or attachment metadata.
 - Open Search, focus the field, then dismiss the keyboard with Done and by dragging the results.
-- Open Circuits and confirm the capture appears in a clear circuit only when the app has enough signal; otherwise it stays in Inbox.
+- Open Circuits and confirm every circuit is reachable from the list, with Inbox / Unfiled available at the top.
+- Confirm a clear high-confidence capture files automatically, while a less certain placement appears under Needs a decision with Confirm and Reject actions.
+- Open a circuit, use Capture Here, save a bulb, and confirm it is placed in that circuit as a user choice.
+- Rename a test circuit, pin/unpin it, change its kind, and open Merge into... from the circuit detail menu.
 - Open Settings > Facets, switch between Entities and Topics, rename a test facet, favorite/unfavorite it, and promote one into a circuit.
 - Use a grocery/list circuit and check one item. It should leave the active list but remain findable in Search as Completed.
 - Edit the raw note and save.
@@ -94,11 +100,12 @@ On the iPhone 15 Pro Max:
 - Force quit and relaunch to confirm persistence.
 - Check the AI status panel for Foundation Models availability.
 
-On the iPad mini A17 Pro:
+On the iPad mini (A17 Pro):
 
 - Rotate and resize if using Stage Manager.
-- Open the Circuits tab and confirm circuit traces and cards stay readable.
-- Confirm idea circuits show Around This Bulb, while list circuits show the clean checklist.
+- Open the Circuits tab and confirm the sidebar plus detail layout stays readable.
+- Confirm idea circuits show a short digest and members, while list circuits show the clean checklist.
+- Confirm circuit suggestions appear in the circuit detail Suggested section when confidence is medium.
 - Open a related item from Around This Bulb.
 - Confirm the capture sheet and detail editor use the larger screen cleanly.
 
