@@ -24,6 +24,7 @@ struct AppRootView: View {
     @State private var selectedSection: AppSection = .inbox
     @State private var isShowingCapture = false
     @State private var isShowingSettings = false
+    @State private var isShowingOnboarding = false
     @State private var compactDetailSelection: CompactDetailSelection?
 
     var body: some View {
@@ -98,6 +99,12 @@ struct AppRootView: View {
         .sheet(isPresented: $isShowingCapture) {
             CaptureComposerView()
         }
+        .sheet(isPresented: $isShowingOnboarding) {
+            OnboardingView {
+                store.hasCompletedOnboarding = true
+                isShowingOnboarding = false
+            }
+        }
         .sheet(isPresented: $isShowingSettings) {
             NavigationStack {
                 SettingsView(onOpenItem: openItem, onOpenCircuit: openCircuit)
@@ -110,6 +117,22 @@ struct AppRootView: View {
                         }
                     }
             }
+        }
+        .onAppear {
+            isShowingOnboarding = !store.hasCompletedOnboarding
+            presentCaptureRequestIfNeeded()
+        }
+        .onChange(of: store.focusedCircuitID) { _, newValue in
+            if newValue != nil {
+                selectedSection = .circuits
+            }
+        }
+        .onChange(of: store.shouldOpenCapture) { _, shouldOpen in
+            guard shouldOpen else { return }
+            presentCaptureRequestIfNeeded()
+        }
+        .task(id: store.capturePresentationRequestID) {
+            presentCaptureRequestIfNeeded()
         }
         .sheet(item: $compactDetailSelection) { selection in
             NavigationStack {
@@ -129,7 +152,7 @@ struct AppRootView: View {
                 }
             }
         }
-	    }
+    }
 
     @ViewBuilder
     private var sectionContent: some View {
@@ -201,6 +224,12 @@ struct AppRootView: View {
         store.focusedCircuitID = circuit.id
         selectedSection = .circuits
         compactDetailSelection = nil
+    }
+
+    private func presentCaptureRequestIfNeeded() {
+        guard store.shouldOpenCapture || store.capturePresentationRequestID != nil else { return }
+        isShowingCapture = true
+        store.consumeCapturePresentationRequest()
     }
 
     private var tabSelection: Binding<AppSection> {
@@ -278,5 +307,62 @@ private struct SidebarView: View {
 private struct EmptyDetailView: View {
     var body: some View {
         ContentUnavailableView("No Lightbulb Selected", systemImage: "lightbulb", description: Text("Capture something or pick an item from the list."))
+    }
+}
+
+private struct OnboardingView: View {
+    let finish: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 18) {
+                OnboardingCard(symbol: "plus.circle.fill", title: "Capture First", text: "Save the rough thought before deciding what it is.")
+                OnboardingCard(symbol: "square.grid.2x2", title: "Add the Surfaces", text: "Widgets, Share Sheet, and Shortcuts make Lightbulb useful outside the app.")
+                OnboardingCard(symbol: "lock.shield", title: "Private by Default", text: "Your library stays on your devices, with export and optional app lock when you want them.")
+                Spacer()
+            }
+            .padding(22)
+            .navigationTitle("Lightbulb")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Done", action: finish)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button(action: finish) {
+                    Text("Start Capturing")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.orange)
+                .padding()
+                .background(.thinMaterial)
+            }
+        }
+    }
+}
+
+private struct OnboardingCard: View {
+    let symbol: String
+    let title: String
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: symbol)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.orange)
+                .frame(width: 42, height: 42)
+                .background(.orange.opacity(0.14), in: Circle())
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title)
+                    .font(.headline)
+                Text(text)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }

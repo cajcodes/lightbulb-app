@@ -1,6 +1,6 @@
 # Lightbulb
 
-Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, screenshots, files, and unfinished ideas before they disappear. The first build is local-first: it saves raw captures immediately, enriches them afterward, and stays useful when Apple Intelligence is unavailable.
+Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, screenshots, voice notes, files, and unfinished ideas before they disappear. The current build is local-first: it saves raw captures immediately, enriches them afterward, and stays useful when Apple Intelligence is unavailable.
 
 ## Target
 
@@ -32,8 +32,23 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 - Detail view with raw content, notes, manual circuit placement, AI profile, attachments, edit, archive, and Around This Bulb
 - Adaptive iPad layout with a circuit sidebar, circuit bulbs, and selected-bulb detail
 - App Intent for adding text through Shortcuts/Siri surfaces where available
+- Shortcuts/Siri intents for searching Lightbulb and asking what is timely
 - Share Sheet extension for shared text, URLs, images, and files. The extension writes small incoming packets; the main app drains and enriches them on launch/foreground.
-- `lightbulb://capture?text=...` URL capture route
+- Home Screen widgets for Today's Spark and pinned list circuits
+- Lock Screen accessories for capture and timely resurfacing
+- Control Center capture control through WidgetKit's control API
+- Interactive pinned-list widget actions that are applied when the app refreshes from shared storage
+- `lightbulb://capture?text=...`, `lightbulb://bulb/<id>`, and `lightbulb://circuit/<id>` URL routes
+- Core Spotlight indexing with a Settings toggle
+- Optional timely nudges, optional daily digest, and hidden-content notification mode
+- Library backup export as a zip, human-readable Markdown export, and backup import/merge
+- Per-bulb and per-circuit share-out as clean text/Markdown
+- iCloud Drive mirror for the archive and attachments when the signed app has an iCloud container
+- Local snapshot recovery and vector sidecar storage, so the main archive no longer carries embedding arrays
+- First-run onboarding, optional Face ID/Touch ID app lock, and a two-minute Inbox tidy session
+- Link previews, echo detection for recurring thoughts, screenshot-aware attachments, and voice-note recording
+- Non-English captures avoid English-only meaning vectors when a matching embedding is unavailable
+- Unit tests for persistence, search, normalization, merge behavior, and snapshot recovery
 - iOS 27 launch screen key and app icon assets
 
 ## Current Beta Notes
@@ -45,7 +60,10 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 - iPad apps built with the iOS 27 SDK should declare all four orientations for continuous resizing. This project does that.
 - Xcode beta is installed at `/Applications/Xcode-beta.app`. The regular Xcode is currently selected globally, so command-line builds should use `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer`.
 - The Share Sheet extension uses the shared app group `group.com.cajcodes.lightbulb`. If a physical-device build asks for signing repair, enable App Groups for both the app and the Share Extension target in Xcode.
-- Home Screen widgets, Control Center controls, and a dedicated Action Button capture target are still next-pass work. The current system surfaces are Share Sheet, App Intent, and the custom URL route.
+- The widget extension also uses `group.com.cajcodes.lightbulb`. Enable App Groups for the app, Share Extension, and Widget Extension when signing for devices.
+- The iCloud mirror uses the `iCloud.com.cajcodes.lightbulb` document container. It stays quiet when iCloud is unavailable or the entitlement is not active.
+- CKSyncEngine is present in the iOS 27 SDK, but this pass uses an iCloud Drive mirror plus merge policy instead of record-level CloudKit sync. That is easier to verify on beta devices and keeps the local archive readable.
+- Voice capture records a local audio attachment. Live transcription is intentionally not wired into the save path yet because the iOS 27 speech APIs need a dedicated device pass.
 
 ## Verified In Simulator
 
@@ -53,6 +71,8 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 - Launched on iPhone 15 Pro Max iOS 27.0 simulator.
 - Created text captures, opened the Photos picker, opened the direct camera UI, opened the document picker, searched saved items, opened details, edited notes, manually related ideas, completed a list item, restored it from Archive, and confirmed persistence after relaunch.
 - Confirmed the Share Extension target builds cleanly, is embedded inside the app, and declares activation support for text, URLs, images, and files.
+- Confirmed the Widget Extension target builds cleanly, is embedded inside the app, and includes Today's Spark, pinned list widgets, Lock Screen accessories, and the Control Center capture control.
+- Confirmed the LightbulbTests target runs green.
 - Launched on iPad mini (A17 Pro) iPadOS 27.0 simulator.
 - Checked the adaptive split layout, toolbar view switcher, and Circuits view. Circuit rows stay readable and list circuits show as checklists.
 - Verified facet management lives under Settings and the Entities/Topics switcher works with generated topics.
@@ -82,9 +102,11 @@ On the iPhone 15 Pro Max:
 - Create a text capture.
 - Create a text capture with a photo, a direct camera capture, and a file attachment.
 - Paste a URL and save it.
+- Record a short voice note and save it.
 - Share a Safari page into Lightbulb and confirm it auto-saves after the countdown.
 - Return to Lightbulb after sharing and confirm the Inbox updates without force quitting.
 - Search for a word from the capture or attachment metadata.
+- Search for a saved phrase in system Spotlight and confirm it opens the right bulb.
 - Open Search, focus the field, then dismiss the keyboard with Done and by dragging the results.
 - Open Circuits and confirm every circuit is reachable from the list, with Inbox / Unfiled available at the top.
 - Confirm a clear high-confidence capture files automatically, while a less certain placement appears under Needs a decision with Confirm and Reject actions.
@@ -97,6 +119,20 @@ On the iPhone 15 Pro Max:
 - Manually add a lightbulb to a circuit from detail and remove it again; the user choice should stick.
 - Use the relationship search field to relate one Lightbulb to another.
 - Archive a test capture from Inbox/Search/detail, undo once, then archive again and restore it from Settings > Archive.
+- Share a single bulb as text from its detail menu.
+- Share a circuit from the circuit detail menu.
+- Open Settings, export a Library Backup zip, then export Markdown and confirm both can be shared to Files.
+- Import a backup zip into a fresh simulator/device install and confirm the library merges back in.
+- Turn Spotlight off in Settings and confirm Lightbulb clears from system Search; turn it back on afterward.
+- Turn on Timely Nudges only after a timely bulb exists, then confirm the permission prompt appears in context.
+- Turn on Daily Digest, then turn on Hide Notification Content and confirm Settings keeps both choices.
+- Turn on App Lock, background the app, return, and confirm Face ID/Touch ID unlocks it.
+- Add Today's Spark and Lightbulb List widgets to the Home Screen. Pin a list circuit first so the list widget has something useful to show.
+- Add the Lock Screen accessory and Control Center capture control.
+- Check a pinned-list item from the widget, open Lightbulb, and confirm the item is completed.
+- Capture one thought twice with similar wording and confirm the second detail view recognizes the earlier echo.
+- Seed or create at least ten old unfiled bulbs, run the 2-minute tidy, and confirm the entry point disappears when the backlog is healthy.
+- With the same signed build on both devices and iCloud enabled, create a bulb on the iPhone, open the iPad, and confirm the iCloud Drive mirror pulls it in.
 - Force quit and relaunch to confirm persistence.
 - Check the AI status panel for Foundation Models availability.
 
@@ -108,13 +144,15 @@ On the iPad mini (A17 Pro):
 - Confirm circuit suggestions appear in the circuit detail Suggested section when confidence is medium.
 - Open a related item from Around This Bulb.
 - Confirm the capture sheet and detail editor use the larger screen cleanly.
+- Add and inspect the medium widgets on the iPad Home Screen.
+- Confirm `lightbulb://circuit/<id>` links from widgets open the matching circuit.
 
 ## Not In This Pass Yet
 
-- One-tap voice capture beside the text field
-- Home Screen widgets for pinned notes or quick capture
-- Control Center controls
-- A dedicated Action Button target beyond the existing App Intent/Shortcut route
+- Live on-device transcription for voice notes
+- Record-level CloudKit sync through CKSyncEngine
+- A configurable widget picker for choosing exactly which pinned list appears
+- Full App Entity support for opening named circuits directly from Shortcuts
 
 ## Documentation Sources Checked
 
@@ -126,3 +164,7 @@ On the iPad mini (A17 Pro):
 - [PhotosPicker](https://developer.apple.com/documentation/photosui/photospicker)
 - [UIImagePickerController camera source](https://developer.apple.com/documentation/uikit/uiimagepickercontroller/sourcetype-swift.enum/camera)
 - [NSCameraUsageDescription](https://developer.apple.com/documentation/bundleresources/information-property-list/nscamerausagedescription)
+- WidgetKit widgets, interactive buttons, and control widgets from the installed iOS 27 SDK
+- Core Spotlight indexing and Lightbulb deep links from the installed iOS 27 SDK
+- LinkPresentation metadata fetching from the installed iOS 27 SDK
+- UserNotifications and LocalAuthentication from the installed iOS 27 SDK

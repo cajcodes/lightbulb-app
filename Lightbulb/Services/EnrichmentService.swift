@@ -632,6 +632,7 @@ struct EnrichmentService: Sendable {
 struct MeaningVector: Hashable, Sendable {
     var values: [Double]
     var model: String
+    var languageCode: String
 }
 
 struct MeaningVectorService {
@@ -641,7 +642,24 @@ struct MeaningVectorService {
     func vector(for text: String) -> MeaningVector {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return MeaningVector(values: [], model: fallbackModel)
+            return MeaningVector(values: [], model: fallbackModel, languageCode: "")
+        }
+
+        let language = dominantLanguage(for: trimmed)
+        let languageCode = language.rawValue
+        if language != .english,
+           let embedding = NLEmbedding.sentenceEmbedding(for: language),
+           let vector = embedding.vector(for: trimmed),
+           !vector.isEmpty {
+            return MeaningVector(
+                values: normalized(vector),
+                model: "nl-sentence-\(languageCode)-\(embedding.revision)-\(embedding.dimension)",
+                languageCode: languageCode
+            )
+        }
+
+        if language != .english {
+            return MeaningVector(values: [], model: "no-sentence-embedding-\(languageCode)", languageCode: languageCode)
         }
 
         if let embedding = NLEmbedding.sentenceEmbedding(for: .english),
@@ -649,11 +667,12 @@ struct MeaningVectorService {
            !vector.isEmpty {
             return MeaningVector(
                 values: normalized(vector),
-                model: "nl-sentence-en-\(embedding.revision)-\(embedding.dimension)"
+                model: "nl-sentence-en-\(embedding.revision)-\(embedding.dimension)",
+                languageCode: languageCode
             )
         }
 
-        return MeaningVector(values: hashedVector(for: trimmed), model: fallbackModel)
+        return MeaningVector(values: hashedVector(for: trimmed), model: fallbackModel, languageCode: languageCode)
     }
 
     func similarity(_ lhs: [Double], _ rhs: [Double]) -> Double {
@@ -713,5 +732,11 @@ struct MeaningVectorService {
         let norm = sqrt(vector.reduce(0) { $0 + $1 * $1 })
         guard norm > 0 else { return vector }
         return vector.map { $0 / norm }
+    }
+
+    private func dominantLanguage(for text: String) -> NLLanguage {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        return recognizer.dominantLanguage ?? .english
     }
 }

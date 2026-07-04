@@ -1,3 +1,4 @@
+import AVFoundation
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -15,6 +16,8 @@ struct CaptureComposerView: View {
     @State private var presentedAttachmentPicker: AttachmentPicker?
     @State private var isLoadingPhotos = false
     @State private var isImportingFiles = false
+    @State private var voiceRecorder: VoiceCaptureRecorder?
+    @State private var isRecordingVoice = false
     @State private var isSaving = false
     @State private var errorText: String?
     @FocusState private var isCaptureFocused: Bool
@@ -145,15 +148,15 @@ struct CaptureComposerView: View {
             if attachments.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "paperclip")
-                    Text("No attachments yet")
+                    Text(isRecordingVoice ? "Recording voice note" : "No attachments yet")
                 }
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isRecordingVoice ? .orange : .secondary)
                 .padding(.vertical, 4)
             } else {
                 ForEach(attachments) { attachment in
                     HStack(spacing: 12) {
-                        Image(systemName: attachment.kind == .file ? "doc" : "photo")
+                        Image(systemName: attachmentSymbol(for: attachment.kind))
                             .frame(width: 32, height: 32)
                             .foregroundStyle(.orange)
                         VStack(alignment: .leading, spacing: 3) {
@@ -197,6 +200,14 @@ struct CaptureComposerView: View {
 
             attachmentAction(symbol: "doc.badge.plus", label: "Add File", identifier: "file-attachment-button", isDisabled: isImportingFiles) {
                 presentedAttachmentPicker = .file
+            }
+
+            attachmentAction(
+                symbol: isRecordingVoice ? "stop.circle.fill" : "mic",
+                label: isRecordingVoice ? "Stop Voice Note" : "Record Voice Note",
+                identifier: "voice-attachment-button"
+            ) {
+                Task { await toggleVoiceRecording() }
             }
 
             if isLoadingPhotos || isImportingFiles {
@@ -258,6 +269,7 @@ struct CaptureComposerView: View {
                 draftAttachments: attachments,
                 preselectedCircuitID: preselectedCircuit?.id
             )
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
         } catch {
             errorText = "Could not save. \(error.localizedDescription)"
@@ -282,7 +294,7 @@ struct CaptureComposerView: View {
                 let ext = type.preferredFilenameExtension ?? "jpg"
                 attachments.append(
                     DraftAttachment(
-                        kind: .image,
+                        kind: imageAttachmentKind(for: data),
                         originalName: "photo-\(attachments.count + 1).\(ext)",
                         mimeType: type.preferredMIMEType ?? "image/jpeg",
                         data: data
@@ -306,12 +318,74 @@ struct CaptureComposerView: View {
     private func addCameraCapture(_ data: Data) {
         attachments.append(
             DraftAttachment(
-                kind: .image,
+                kind: imageAttachmentKind(for: data),
                 originalName: "camera-\(attachments.count + 1).jpg",
                 mimeType: "image/jpeg",
                 data: data
             )
         )
+    }
+
+    private func toggleVoiceRecording() async {
+        if isRecordingVoice {
+            stopVoiceRecording()
+            return
+        }
+
+        let granted = await requestMicrophonePermission()
+        guard granted else {
+            errorText = "Microphone access is needed to record a voice note."
+            return
+        }
+
+        do {
+            let recorder = try VoiceCaptureRecorder()
+            try recorder.start()
+            voiceRecorder = recorder
+            isRecordingVoice = true
+            errorText = nil
+        } catch {
+            errorText = "Could not start voice recording. \(error.localizedDescription)"
+        }
+    }
+
+    private func stopVoiceRecording() {
+        guard let recorder = voiceRecorder else { return }
+        do {
+            let recording = try recorder.stop()
+            voiceRecorder = nil
+            isRecordingVoice = false
+            attachments.append(
+                DraftAttachment(
+                    kind: .voice,
+                    originalName: "voice-note-\(attachments.count + 1).m4a",
+                    mimeType: "audio/m4a",
+                    data: recording.data
+                )
+            )
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                text = "Voice note recorded \(Date.now.formatted(date: .abbreviated, time: .shortened))."
+            }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        } catch {
+            voiceRecorder = nil
+            isRecordingVoice = false
+            errorText = "Could not finish voice recording. \(error.localizedDescription)"
+        }
+    }
+
+    private func requestMicrophonePermission() async -> Bool {
+        await withCheckedContinuation { continuation in
+            if #available(iOS 17.0, *) {
+                AVAudioApplication.requestRecordPermission { granted in
+                    continuation.resume(returning: granted)
+                }
+            } else {
+                AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                    continuation.resume(returning: granted)
+                }
+            }
+        }
     }
 
     private func handleFileImport(_ result: Result<[URL], Error>) async {
@@ -324,7 +398,7 @@ struct CaptureComposerView: View {
         do {
             var imported: [DraftAttachment] = []
             for url in try result.get() {
-                let attachment = try await Task.detached(priority: .userInitiated) {
+                let loaded = try await Task.detached(priority: .userInitiated) {
                     let isScoped = url.startAccessingSecurityScopedResource()
                     defer {
                         if isScoped {
@@ -333,13 +407,15 @@ struct CaptureComposerView: View {
                     }
                     let data = try Data(contentsOf: url)
                     let type = UTType(filenameExtension: url.pathExtension)
-                    return DraftAttachment(
-                        kind: type?.conforms(to: .image) == true ? .image : .file,
-                        originalName: url.lastPathComponent,
-                        mimeType: type?.preferredMIMEType ?? "application/octet-stream",
-                        data: data
-                    )
+                    return (data, type, url.lastPathComponent)
                 }.value
+                let isImage = loaded.1?.conforms(to: .image) == true
+                let attachment = DraftAttachment(
+                    kind: isImage ? imageAttachmentKind(for: loaded.0) : .file,
+                    originalName: loaded.2,
+                    mimeType: loaded.1?.preferredMIMEType ?? "application/octet-stream",
+                    data: loaded.0
+                )
                 imported.append(attachment)
             }
             attachments.append(contentsOf: imported)
@@ -357,6 +433,24 @@ struct CaptureComposerView: View {
             return url
         }
         return URL(string: "https://\(trimmed)")
+    }
+
+    private func imageAttachmentKind(for data: Data) -> AttachmentKind {
+        guard let image = UIImage(data: data) else { return .image }
+        let size = image.size
+        let imageRatio = max(size.width, size.height) / max(1, min(size.width, size.height))
+        let knownScreenRatios: [CGFloat] = [19.5 / 9.0, 16.0 / 9.0, 4.0 / 3.0]
+        let ratioLooksScreenLike = knownScreenRatios.contains { abs(imageRatio - $0) < 0.18 }
+        let dimensionLooksScreenLike = max(size.width, size.height) >= 1_000 && min(size.width, size.height) >= 450
+        return ratioLooksScreenLike && dimensionLooksScreenLike ? .screenshot : .image
+    }
+
+    private func attachmentSymbol(for kind: AttachmentKind) -> String {
+        switch kind {
+        case .file: "doc"
+        case .voice: "waveform"
+        default: "photo"
+        }
     }
 }
 
@@ -386,6 +480,37 @@ private struct AttachmentIcon: View {
                     .stroke(.white.opacity(0.18), lineWidth: 1)
             }
             .contentShape(Circle())
+    }
+}
+
+private final class VoiceCaptureRecorder {
+    private let url: URL
+    private let recorder: AVAudioRecorder
+
+    init() throws {
+        url = FileManager.default.temporaryDirectory
+            .appending(path: "lightbulb-voice-\(UUID().uuidString).m4a")
+        let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 44_100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
+        ]
+        recorder = try AVAudioRecorder(url: url, settings: settings)
+    }
+
+    func start() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker])
+        try session.setActive(true)
+        recorder.record()
+    }
+
+    func stop() throws -> (url: URL, data: Data) {
+        recorder.stop()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        let data = try Data(contentsOf: url)
+        return (url, data)
     }
 }
 

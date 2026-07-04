@@ -6,6 +6,7 @@ struct InboxView: View {
     var onOpenItem: (LightbulbItem) -> Void = { _ in }
     var onSettings: () -> Void = {}
     @State private var undoArchivedItem: LightbulbItem?
+    @State private var isShowingReview = false
 
     var body: some View {
         let pinned = pinnedItems
@@ -25,6 +26,22 @@ struct InboxView: View {
                     .listRowInsets(EdgeInsets(top: 8, leading: 18, bottom: 4, trailing: 18))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
+            }
+
+            if store.reviewCandidates().count >= 10 {
+                Section {
+                    Button {
+                        isShowingReview = true
+                    } label: {
+                        Label("2-minute tidy?", systemImage: "sparkles.rectangle.stack")
+                            .font(.headline)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 10, trailing: 18))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                }
             }
 
             if !pinned.isEmpty {
@@ -110,6 +127,9 @@ struct InboxView: View {
                 .accessibilityLabel("Settings")
                 .accessibilityIdentifier("settings-button")
             }
+        }
+        .sheet(isPresented: $isShowingReview) {
+            ReviewSessionView(onOpenItem: onOpenItem)
         }
     }
 
@@ -282,6 +302,98 @@ struct InboxView: View {
 	        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 	    }
 	}
+
+private struct ReviewSessionView: View {
+    @Environment(LightbulbStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let onOpenItem: (LightbulbItem) -> Void
+    @State private var index = 0
+
+    private var candidates: [LightbulbItem] {
+        store.reviewCandidates(limit: 10)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                if let item = candidates[safe: index] {
+                    LightbulbCard(item: item)
+                        .padding(.horizontal)
+                    suggestionActions(for: item)
+                    HStack(spacing: 12) {
+                        Button {
+                            store.keepForReview(item)
+                            advance()
+                        } label: {
+                            Label("Keep", systemImage: "checkmark")
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button {
+                            store.archive(item)
+                            advance()
+                        } label: {
+                            Label("Archive", systemImage: "archivebox")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.blue)
+                    }
+                } else {
+                    ContentUnavailableView("Done", systemImage: "checkmark.circle", description: Text("See you next week."))
+                }
+            }
+            .padding(.vertical, 24)
+            .navigationTitle("Tidy")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder
+    private func suggestionActions(for item: LightbulbItem) -> some View {
+        let suggestions = store.pendingCircuitSuggestions(for: item)
+        if let suggestion = suggestions.first {
+            Button {
+                store.confirmCircuitSuggestion(suggestion)
+                advance()
+            } label: {
+                Label("File to \(suggestion.circuit.name)", systemImage: suggestion.circuit.symbolName)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color(lightbulbCircuitColorName: suggestion.circuit.colorName))
+            .padding(.horizontal)
+        } else {
+            Button {
+                onOpenItem(item)
+                dismiss()
+            } label: {
+                Label("Choose Circuit", systemImage: "folder.badge.plus")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .padding(.horizontal)
+        }
+    }
+
+    private func advance() {
+        if index >= candidates.count - 1 {
+            index = candidates.count
+        }
+    }
+}
+
+private extension Array {
+    subscript(safe index: Index) -> Element? {
+        indices.contains(index) ? self[index] : nil
+    }
+}
 
 private struct PinnedNotesRow: View {
     let items: [LightbulbItem]

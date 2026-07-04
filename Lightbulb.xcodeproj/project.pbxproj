@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		000000000000000240000001 /* LightbulbShareExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 000000000000000000000121 /* LightbulbShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		000000000000000340000001 /* LightbulbWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 000000000000000000000122 /* LightbulbWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -18,6 +19,20 @@
 			remoteGlobalIDString = 000000000000000200000000;
 			remoteInfo = LightbulbShareExtension;
 		};
+		000000000000000340000002 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000300000000;
+			remoteInfo = LightbulbWidgets;
+		};
+		000000000000000440000002 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000100000000;
+			remoteInfo = Lightbulb;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -27,6 +42,7 @@
 			dstSubfolder = PlugIns;
 			files = (
 				000000000000000240000001 /* LightbulbShareExtension.appex in Embed App Extensions */,
+				000000000000000340000001 /* LightbulbWidgets.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
 		};
@@ -35,6 +51,8 @@
 /* Begin PBXFileReference section */
 		000000000000000000000120 /* Lightbulb.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Lightbulb.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000121 /* LightbulbShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LightbulbShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000122 /* LightbulbWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LightbulbWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000123 /* LightbulbTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LightbulbTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -51,6 +69,14 @@
 				Info.plist,
 			);
 			target = 000000000000000200000000 /* LightbulbShareExtension */;
+		};
+		000000000000000350000000 /* Exceptions for "LightbulbWidgets" folder in "LightbulbWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				LightbulbWidgets.entitlements,
+			);
+			target = 000000000000000300000000 /* LightbulbWidgets */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -71,6 +97,24 @@
 			path = LightbulbShareExtension;
 			sourceTree = "<group>";
 		};
+		000000000000000000000040 /* LightbulbShared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = LightbulbShared;
+			sourceTree = "<group>";
+		};
+		000000000000000000000050 /* LightbulbWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				000000000000000350000000 /* Exceptions for "LightbulbWidgets" folder in "LightbulbWidgets" target */,
+			);
+			path = LightbulbWidgets;
+			sourceTree = "<group>";
+		};
+		000000000000000000000060 /* LightbulbTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = LightbulbTests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -84,6 +128,16 @@
 			files = (
 			);
 		};
+		000000000000000330000000 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+		000000000000000430000000 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -91,7 +145,10 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000010 /* Lightbulb */,
+				000000000000000000000040 /* LightbulbShared */,
 				000000000000000000000030 /* LightbulbShareExtension */,
+				000000000000000000000050 /* LightbulbWidgets */,
+				000000000000000000000060 /* LightbulbTests */,
 				000000000000000000000020 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -101,6 +158,8 @@
 			children = (
 				000000000000000000000120 /* Lightbulb.app */,
 				000000000000000000000121 /* LightbulbShareExtension.appex */,
+				000000000000000000000122 /* LightbulbWidgets.appex */,
+				000000000000000000000123 /* LightbulbTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -121,9 +180,11 @@
 			);
 			dependencies = (
 				000000000000000240000003 /* PBXTargetDependency */,
+				000000000000000340000003 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				000000000000000000000010 /* Lightbulb */,
+				000000000000000000000040 /* LightbulbShared */,
 			);
 			name = Lightbulb;
 			productName = Lightbulb;
@@ -148,6 +209,46 @@
 			productReference = 000000000000000000000121 /* LightbulbShareExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		000000000000000300000000 /* LightbulbWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000310000000 /* Build configuration list for PBXNativeTarget "LightbulbWidgets" */;
+			buildPhases = (
+				000000000000000320000000 /* Sources */,
+				000000000000000330000000 /* Frameworks */,
+				000000000000000360000000 /* Resources */,
+			);
+			buildRules = (
+			);
+			fileSystemSynchronizedGroups = (
+				000000000000000000000050 /* LightbulbWidgets */,
+				000000000000000000000040 /* LightbulbShared */,
+			);
+			name = LightbulbWidgets;
+			productName = LightbulbWidgets;
+			productReference = 000000000000000000000122 /* LightbulbWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		000000000000000400000000 /* LightbulbTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000410000000 /* Build configuration list for PBXNativeTarget "LightbulbTests" */;
+			buildPhases = (
+				000000000000000420000000 /* Sources */,
+				000000000000000430000000 /* Frameworks */,
+				000000000000000460000000 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000440000003 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				000000000000000000000060 /* LightbulbTests */,
+			);
+			name = LightbulbTests;
+			productName = LightbulbTests;
+			productReference = 000000000000000000000123 /* LightbulbTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -162,6 +263,12 @@
 						CreatedOnToolsVersion = 27.0;
 					};
 					000000000000000200000000 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					000000000000000300000000 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					000000000000000400000000 = {
 						CreatedOnToolsVersion = 27.0;
 					};
 				};
@@ -182,6 +289,8 @@
 			targets = (
 				000000000000000100000000 /* Lightbulb */,
 				000000000000000200000000 /* LightbulbShareExtension */,
+				000000000000000300000000 /* LightbulbWidgets */,
+				000000000000000400000000 /* LightbulbTests */,
 			);
 		};
 /* End PBXProject section */
@@ -193,6 +302,16 @@
 			);
 		};
 		000000000000000260000000 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		000000000000000360000000 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		000000000000000460000000 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
 			);
@@ -210,6 +329,16 @@
 			files = (
 			);
 		};
+		000000000000000320000000 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
+		000000000000000420000000 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -217,6 +346,16 @@
 			isa = PBXTargetDependency;
 			target = 000000000000000200000000 /* LightbulbShareExtension */;
 			targetProxy = 000000000000000240000002 /* PBXContainerItemProxy */;
+		};
+		000000000000000340000003 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000300000000 /* LightbulbWidgets */;
+			targetProxy = 000000000000000340000002 /* PBXContainerItemProxy */;
+		};
+		000000000000000440000003 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000100000000 /* Lightbulb */;
+			targetProxy = 000000000000000440000002 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -467,6 +606,132 @@
 			};
 			name = Release;
 		};
+		000000000000000311000000 /* Debug configuration for PBXNativeTarget "LightbulbWidgets" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = LightbulbWidgets/LightbulbWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7GT54AP88L;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LightbulbWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cajcodes.lightbulb.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		000000000000000312000000 /* Release configuration for PBXNativeTarget "LightbulbWidgets" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = LightbulbWidgets/LightbulbWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7GT54AP88L;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LightbulbWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cajcodes.lightbulb.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		000000000000000411000000 /* Debug configuration for PBXNativeTarget "LightbulbTests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7GT54AP88L;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cajcodes.lightbulb.Tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Lightbulb.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Lightbulb";
+			};
+			name = Debug;
+		};
+		000000000000000412000000 /* Release configuration for PBXNativeTarget "LightbulbTests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7GT54AP88L;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cajcodes.lightbulb.Tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Lightbulb.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Lightbulb";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -491,6 +756,22 @@
 			buildConfigurations = (
 				000000000000000211000000 /* Debug configuration for PBXNativeTarget "LightbulbShareExtension" */,
 				000000000000000212000000 /* Release configuration for PBXNativeTarget "LightbulbShareExtension" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		000000000000000310000000 /* Build configuration list for PBXNativeTarget "LightbulbWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000311000000 /* Debug configuration for PBXNativeTarget "LightbulbWidgets" */,
+				000000000000000312000000 /* Release configuration for PBXNativeTarget "LightbulbWidgets" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		000000000000000410000000 /* Build configuration list for PBXNativeTarget "LightbulbTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000411000000 /* Debug configuration for PBXNativeTarget "LightbulbTests" */,
+				000000000000000412000000 /* Release configuration for PBXNativeTarget "LightbulbTests" */,
 			);
 			defaultConfigurationName = Release;
 		};

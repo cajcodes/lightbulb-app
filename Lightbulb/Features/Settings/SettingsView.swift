@@ -1,12 +1,17 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(LightbulbStore.self) private var store
     let onOpenItem: (LightbulbItem) -> Void
     let onOpenCircuit: (LightbulbCircuit) -> Void
     @State private var isConfirmingScaleLibrary = false
+    @State private var exportedURL: URL?
+    @State private var isImporting = false
+    @State private var exportError: String?
 
     var body: some View {
+        @Bindable var store = store
         List {
             Section {
                 NavigationLink {
@@ -47,6 +52,110 @@ struct SettingsView: View {
             }
 
             Section {
+                SettingsRow(
+                    title: "Persistence",
+                    subtitle: store.persistenceSummary,
+                    symbol: "externaldrive.badge.checkmark"
+                )
+
+                SettingsRow(
+                    title: "Sync",
+                    subtitle: store.syncSummary,
+                    symbol: "icloud"
+                )
+            } header: {
+                Text("Trust")
+            }
+
+            Section {
+                Button {
+                    exportError = nil
+                    do {
+                        exportedURL = try store.exportLibraryArchive()
+                    } catch {
+                        exportError = error.localizedDescription
+                    }
+                } label: {
+                    Label("Export Library Backup", systemImage: "archivebox.and.arrow.up")
+                }
+
+                Button {
+                    exportError = nil
+                    do {
+                        exportedURL = try store.exportMarkdownFolder()
+                    } catch {
+                        exportError = error.localizedDescription
+                    }
+                } label: {
+                    Label("Export Markdown Folder", systemImage: "doc.plaintext")
+                }
+
+                Button {
+                    isImporting = true
+                } label: {
+                    Label("Import Backup", systemImage: "square.and.arrow.down")
+                }
+
+                if let exportedURL {
+                    ShareLink(item: exportedURL) {
+                        Label("Share Latest Export", systemImage: "square.and.arrow.up")
+                    }
+                }
+
+                if let exportError {
+                    Label(exportError, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            } header: {
+                Text("Export And Import")
+            }
+
+            Section {
+                Toggle(isOn: $store.isSpotlightEnabled) {
+                    SettingsRow(
+                        title: "Show Bulbs in System Search",
+                        subtitle: "Spotlight opens matching bulbs back in Lightbulb",
+                        symbol: "magnifyingglass"
+                    )
+                }
+
+                Toggle(isOn: $store.areTimelyNotificationsEnabled) {
+                    SettingsRow(
+                        title: "Timely Nudges",
+                        subtitle: "At most one quiet reminder per day",
+                        symbol: "bell"
+                    )
+                }
+
+                Toggle(isOn: $store.isDailyDigestEnabled) {
+                    SettingsRow(
+                        title: "Daily Digest",
+                        subtitle: "Off by default; one summary when there is something timely",
+                        symbol: "sun.max"
+                    )
+                }
+
+                Toggle(isOn: $store.hideNotificationContent) {
+                    SettingsRow(
+                        title: "Hide Notification Content",
+                        subtitle: "Use private wording on the lock screen",
+                        symbol: "eye.slash"
+                    )
+                }
+
+                Toggle(isOn: $store.isAppLockEnabled) {
+                    SettingsRow(
+                        title: "App Lock",
+                        subtitle: "Require Face ID, Touch ID, or passcode when returning",
+                        symbol: "lock"
+                    )
+                }
+            } header: {
+                Text("System Surfaces")
+            }
+
+            Section {
                 HStack {
                     SettingsRow(
                         title: "Library",
@@ -59,7 +168,7 @@ struct SettingsView: View {
                 Button(role: .destructive) {
                     isConfirmingScaleLibrary = true
                 } label: {
-                    Label("Generate 10,000 Test Bulbs", systemImage: "speedometer")
+                    Label("Generate 5,000 Test Bulbs", systemImage: "speedometer")
                 }
                 .accessibilityIdentifier("generate-scale-library-button")
             } header: {
@@ -69,12 +178,26 @@ struct SettingsView: View {
             }
         }
         .confirmationDialog("Replace current test data?", isPresented: $isConfirmingScaleLibrary, titleVisibility: .visible) {
-            Button("Generate 10,000 Test Bulbs", role: .destructive) {
-                store.generateSyntheticLibrary(count: 10_000)
+            Button("Generate 5,000 Test Bulbs", role: .destructive) {
+                store.generateSyntheticLibrary(count: 5_000)
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This is intentionally destructive because the current Lightbulbs are throwaway test data.")
+        }
+        .fileImporter(
+            isPresented: $isImporting,
+            allowedContentTypes: [.json, .zip],
+            allowsMultipleSelection: false
+        ) { result in
+            Task {
+                do {
+                    guard let url = try result.get().first else { return }
+                    try await store.importLibrary(from: url)
+                } catch {
+                    exportError = error.localizedDescription
+                }
+            }
         }
     }
 }

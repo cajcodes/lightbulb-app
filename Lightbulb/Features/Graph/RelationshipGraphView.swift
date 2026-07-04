@@ -397,6 +397,10 @@ private struct CircuitDetailScreen: View {
 
     private func circuitMenu(_ circuit: LightbulbCircuit) -> some View {
         Menu {
+            ShareLink(item: circuitShareText(circuit)) {
+                Label("Share Circuit", systemImage: "square.and.arrow.up")
+            }
+            Divider()
             Button {
                 renamingCircuit = circuit
             } label: {
@@ -431,6 +435,34 @@ private struct CircuitDetailScreen: View {
                 .font(.title3)
         }
         .accessibilityLabel("Circuit Actions")
+    }
+
+    private func circuitShareText(_ circuit: LightbulbCircuit) -> String {
+        var lines = [
+            "# \(circuit.name)",
+            "",
+            "\(members.count) \(circuit.kind == .list ? "open item" : "bulb")\(members.count == 1 ? "" : "s")"
+        ]
+
+        if circuit.kind == .idea {
+            let digest = store.circuitDigest(for: circuit)
+            if !digest.isEmpty {
+                lines.append(contentsOf: ["", digest])
+            }
+        }
+
+        if !members.isEmpty {
+            lines.append(contentsOf: ["", "## Lightbulbs"])
+            for item in members.prefix(50) {
+                lines.append("- \(item.displayTitle)")
+                let summary = item.generatedSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !summary.isEmpty {
+                    lines.append("  \(summary)")
+                }
+            }
+        }
+
+        return lines.joined(separator: "\n")
     }
 
     private func itemRow(_ item: LightbulbItem) -> some View {

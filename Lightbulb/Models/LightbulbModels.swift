@@ -521,6 +521,9 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
     var userNotes: String
     var isPinned: Bool
     var linkURL: URL?
+    var linkMetadataTitle: String
+    var linkMetadataSummary: String
+    var linkMetadataImageFilename: String
     var sourceApp: String
     var sourceURL: URL?
     var attachments: [LightbulbAttachment]
@@ -541,7 +544,13 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
     var dismissedCircuitIDs: [UUID]
     var meaningVector: [Double]
     var meaningVectorModel: String
+    var dominantLanguageCode: String
+    var echoSourceID: UUID?
+    var echoMessage: String
     var resurfacingSuppressedUntil: Date?
+    var timelyNotificationScheduledAt: Date?
+    var timelyNotificationDeliveredAt: Date?
+    var reviewKeptAt: Date?
     var isArchived: Bool
     var isCompleted: Bool
     var archivedAt: Date?
@@ -559,6 +568,9 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         userNotes: String = "",
         isPinned: Bool = false,
         linkURL: URL? = nil,
+        linkMetadataTitle: String = "",
+        linkMetadataSummary: String = "",
+        linkMetadataImageFilename: String = "",
         sourceApp: String = "Lightbulb",
         sourceURL: URL? = nil,
         attachments: [LightbulbAttachment] = [],
@@ -579,7 +591,13 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         dismissedCircuitIDs: [UUID] = [],
         meaningVector: [Double] = [],
         meaningVectorModel: String = "",
+        dominantLanguageCode: String = "",
+        echoSourceID: UUID? = nil,
+        echoMessage: String = "",
         resurfacingSuppressedUntil: Date? = nil,
+        timelyNotificationScheduledAt: Date? = nil,
+        timelyNotificationDeliveredAt: Date? = nil,
+        reviewKeptAt: Date? = nil,
         isArchived: Bool = false,
         isCompleted: Bool = false,
         archivedAt: Date? = nil,
@@ -596,6 +614,9 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         self.userNotes = userNotes
         self.isPinned = isPinned
         self.linkURL = linkURL
+        self.linkMetadataTitle = linkMetadataTitle
+        self.linkMetadataSummary = linkMetadataSummary
+        self.linkMetadataImageFilename = linkMetadataImageFilename
         self.sourceApp = sourceApp
         self.sourceURL = sourceURL
         self.attachments = attachments
@@ -616,7 +637,13 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         self.dismissedCircuitIDs = dismissedCircuitIDs
         self.meaningVector = meaningVector
         self.meaningVectorModel = meaningVectorModel
+        self.dominantLanguageCode = dominantLanguageCode
+        self.echoSourceID = echoSourceID
+        self.echoMessage = echoMessage
         self.resurfacingSuppressedUntil = resurfacingSuppressedUntil
+        self.timelyNotificationScheduledAt = timelyNotificationScheduledAt
+        self.timelyNotificationDeliveredAt = timelyNotificationDeliveredAt
+        self.reviewKeptAt = reviewKeptAt
         self.isArchived = isArchived
         self.isCompleted = isCompleted
         self.archivedAt = archivedAt
@@ -635,6 +662,9 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         case userNotes
         case isPinned
         case linkURL
+        case linkMetadataTitle
+        case linkMetadataSummary
+        case linkMetadataImageFilename
         case sourceApp
         case sourceURL
         case attachments
@@ -655,7 +685,13 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         case dismissedCircuitIDs
         case meaningVector
         case meaningVectorModel
+        case dominantLanguageCode
+        case echoSourceID
+        case echoMessage
         case resurfacingSuppressedUntil
+        case timelyNotificationScheduledAt
+        case timelyNotificationDeliveredAt
+        case reviewKeptAt
         case isArchived
         case isCompleted
         case archivedAt
@@ -675,6 +711,9 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         userNotes = try container.decodeIfPresent(String.self, forKey: .userNotes) ?? ""
         isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         linkURL = try container.decodeIfPresent(URL.self, forKey: .linkURL)
+        linkMetadataTitle = try container.decodeIfPresent(String.self, forKey: .linkMetadataTitle) ?? ""
+        linkMetadataSummary = try container.decodeIfPresent(String.self, forKey: .linkMetadataSummary) ?? ""
+        linkMetadataImageFilename = try container.decodeIfPresent(String.self, forKey: .linkMetadataImageFilename) ?? ""
         sourceApp = try container.decodeIfPresent(String.self, forKey: .sourceApp) ?? "Lightbulb"
         sourceURL = try container.decodeIfPresent(URL.self, forKey: .sourceURL)
         attachments = try container.decodeIfPresent([LightbulbAttachment].self, forKey: .attachments) ?? []
@@ -695,7 +734,13 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         dismissedCircuitIDs = try container.decodeIfPresent([UUID].self, forKey: .dismissedCircuitIDs) ?? []
         meaningVector = try container.decodeIfPresent([Double].self, forKey: .meaningVector) ?? []
         meaningVectorModel = try container.decodeIfPresent(String.self, forKey: .meaningVectorModel) ?? ""
+        dominantLanguageCode = try container.decodeIfPresent(String.self, forKey: .dominantLanguageCode) ?? ""
+        echoSourceID = try container.decodeIfPresent(UUID.self, forKey: .echoSourceID)
+        echoMessage = try container.decodeIfPresent(String.self, forKey: .echoMessage) ?? ""
         resurfacingSuppressedUntil = try container.decodeIfPresent(Date.self, forKey: .resurfacingSuppressedUntil)
+        timelyNotificationScheduledAt = try container.decodeIfPresent(Date.self, forKey: .timelyNotificationScheduledAt)
+        timelyNotificationDeliveredAt = try container.decodeIfPresent(Date.self, forKey: .timelyNotificationDeliveredAt)
+        reviewKeptAt = try container.decodeIfPresent(Date.self, forKey: .reviewKeptAt)
         isArchived = try container.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
         isCompleted = try container.decodeIfPresent(Bool.self, forKey: .isCompleted) ?? false
         archivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
@@ -715,6 +760,9 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         try container.encode(userNotes, forKey: .userNotes)
         try container.encode(isPinned, forKey: .isPinned)
         try container.encodeIfPresent(linkURL, forKey: .linkURL)
+        try container.encode(linkMetadataTitle, forKey: .linkMetadataTitle)
+        try container.encode(linkMetadataSummary, forKey: .linkMetadataSummary)
+        try container.encode(linkMetadataImageFilename, forKey: .linkMetadataImageFilename)
         try container.encode(sourceApp, forKey: .sourceApp)
         try container.encodeIfPresent(sourceURL, forKey: .sourceURL)
         try container.encode(attachments, forKey: .attachments)
@@ -733,9 +781,14 @@ struct LightbulbItem: Identifiable, Codable, Hashable, Sendable {
         try container.encode(relationships, forKey: .relationships)
         try container.encode(dismissedRelationshipTargetIDs, forKey: .dismissedRelationshipTargetIDs)
         try container.encode(dismissedCircuitIDs, forKey: .dismissedCircuitIDs)
-        try container.encode(meaningVector, forKey: .meaningVector)
         try container.encode(meaningVectorModel, forKey: .meaningVectorModel)
+        try container.encode(dominantLanguageCode, forKey: .dominantLanguageCode)
+        try container.encodeIfPresent(echoSourceID, forKey: .echoSourceID)
+        try container.encode(echoMessage, forKey: .echoMessage)
         try container.encodeIfPresent(resurfacingSuppressedUntil, forKey: .resurfacingSuppressedUntil)
+        try container.encodeIfPresent(timelyNotificationScheduledAt, forKey: .timelyNotificationScheduledAt)
+        try container.encodeIfPresent(timelyNotificationDeliveredAt, forKey: .timelyNotificationDeliveredAt)
+        try container.encodeIfPresent(reviewKeptAt, forKey: .reviewKeptAt)
         try container.encode(isArchived, forKey: .isArchived)
         try container.encode(isCompleted, forKey: .isCompleted)
         try container.encodeIfPresent(archivedAt, forKey: .archivedAt)
@@ -756,6 +809,9 @@ extension LightbulbItem {
         if !generatedTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return generatedTitle
         }
+        if !linkMetadataTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return linkMetadataTitle
+        }
         if let host = linkURL?.host(), !host.isEmpty {
             return host
         }
@@ -775,6 +831,8 @@ extension LightbulbItem {
             rawText,
             userNotes,
             linkURL?.absoluteString ?? "",
+            linkMetadataTitle,
+            linkMetadataSummary,
             sourceApp,
             generatedSummary,
             captureKind,

@@ -1,0 +1,105 @@
+import XCTest
+@testable import Lightbulb
+
+final class LightbulbV3Tests: XCTestCase {
+    @MainActor
+    func testArchiveEncodingOmitsMeaningVectorArrays() throws {
+        let item = LightbulbItem(
+            rawText: "remember the lighthouse podcast angle",
+            generatedTitle: "Lighthouse podcast",
+            meaningVector: [0.1, 0.2, 0.3],
+            meaningVectorModel: "test-vector"
+        )
+        let data = try JSONEncoder.lightbulbV3.encode(LightbulbArchive(schemaVersion: 3, items: [item]))
+        let encoded = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(encoded.contains("\"meaningVector\""))
+        XCTAssertTrue(encoded.contains("test-vector"))
+    }
+
+    func testTagNormalizerKeepsKnownAliasesTogether() {
+        XCTAssertTrue(TagNormalizer.areSimilar("Groceries", "shopping list"))
+        XCTAssertTrue(TagNormalizer.areSimilar("to dos", "task"))
+        XCTAssertFalse(TagNormalizer.areSimilar("shop", "workshop"))
+    }
+
+    @MainActor
+    func testSearchFindsSyntheticCircuitContent() {
+        let store = LightbulbStore(storageDirectory: temporaryDirectory())
+        let circuit = LightbulbCircuit(name: "Black Harbour")
+        store.circuits = [circuit]
+        store.items = [
+            LightbulbItem(
+                rawText: "dockside clue about the missing boat",
+                generatedTitle: "Black Harbour scene",
+                circuitMemberships: [
+                    CircuitMembership(circuitID: circuit.id, source: .imported, confidence: 0.9)
+                ],
+                enrichmentState: .complete
+            )
+        ]
+        let results = store.searchResults(for: "dockside missing boat", includeArchived: false, limit: 5)
+        XCTAssertTrue(results.contains { $0.displayTitle.localizedCaseInsensitiveContains("Black Harbour") })
+    }
+
+    @MainActor
+    func testCircuitMergeRemapsMemberships() {
+        let store = LightbulbStore(storageDirectory: temporaryDirectory())
+        let source = LightbulbCircuit(name: "Errands", kind: .list)
+        let target = LightbulbCircuit(name: "To Do", kind: .list)
+        store.circuits = [source, target]
+        let item = LightbulbItem(
+            rawText: "pick up dry cleaning",
+            circuitMemberships: [
+                CircuitMembership(circuitID: source.id, source: .explicitUser, isLocked: true, confidence: 1)
+            ],
+            enrichmentState: .complete
+        )
+        store.items = [item]
+        store.merge(source, into: target)
+        XCTAssertTrue(store.items[0].circuitMemberships.contains { $0.circuitID == target.id })
+        XCTAssertFalse(store.circuits.contains { $0.id == source.id })
+    }
+
+    @MainActor
+    func testSnapshotRecoveryRestoresCorruptedArchive() throws {
+        let directory = temporaryDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let archiveURL = directory.appending(path: "lightbulbs.json")
+        let snapshotsURL = directory.appending(path: "Snapshots", directoryHint: .isDirectory)
+        let archive = LightbulbArchive(schemaVersion: 3, items: [LightbulbItem(rawText: "saved before corruption")])
+        try JSONEncoder.lightbulbV3.encode(archive).write(to: archiveURL, options: [.atomic])
+        let snapshots = ArchiveSnapshotStore(fileManager: .default, snapshotsDirectory: snapshotsURL, maximumSnapshots: 5)
+        try snapshots.rotateCurrentArchiveIfNeeded(at: archiveURL)
+        try "not json".data(using: .utf8)?.write(to: archiveURL, options: [.atomic])
+
+        let recovered = snapshots.newestDecodableSnapshot()
+        XCTAssertEqual(recovered?.archive.items.first?.rawText, "saved before corruption")
+    }
+
+    @MainActor
+    func testBareCaptureURLRequestsComposerWithoutSavingURLText() async {
+        let store = LightbulbStore(storageDirectory: temporaryDirectory())
+
+        await store.handleIncomingURL(URL(string: "lightbulb://capture")!)
+
+        XCTAssertTrue(store.shouldOpenCapture)
+        XCTAssertNotNil(store.capturePresentationRequestID)
+        XCTAssertTrue(store.items.isEmpty)
+    }
+
+    @MainActor
+    func testCaptureURLWithTextSavesProvidedText() async {
+        let store = LightbulbStore(storageDirectory: temporaryDirectory())
+
+        await store.handleIncomingURL(URL(string: "lightbulb://capture?text=V3%20route%20check")!)
+
+        XCTAssertFalse(store.shouldOpenCapture)
+        XCTAssertNil(store.capturePresentationRequestID)
+        XCTAssertEqual(store.items.first?.rawText, "V3 route check")
+    }
+
+    private func temporaryDirectory() -> URL {
+        FileManager.default.temporaryDirectory
+            .appending(path: "LightbulbTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+    }
+}

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import UniformTypeIdentifiers
+import WidgetKit
 
 @MainActor
 @Observable
@@ -13,19 +14,37 @@ final class LightbulbStore {
     var selectedID: UUID?
     var focusedMapTagID: UUID?
     var focusedCircuitID: UUID?
+    var shouldOpenCapture = false
+    var capturePresentationRequestID: UUID?
     var searchText = ""
     var lastError: String?
+    var recoveryMessage: String?
     var didLoad = false
     var isSaving = false
+    var lastSavedAt: Date?
+    var lastWidgetSnapshotAt: Date?
+    var lastExportURL: URL?
+    var iCloudSyncStatus = "iCloud Drive mirror has not run yet."
 
     @ObservationIgnored private let fileManager: FileManager
+    @ObservationIgnored private let applicationDirectoryOverride: URL?
+    @ObservationIgnored private let disablesSystemIntegrations: Bool
     @ObservationIgnored private let enrichmentService = EnrichmentService()
     @ObservationIgnored private let meaningVectorService = MeaningVectorService()
+    @ObservationIgnored private let meaningVectorSidecar = MeaningVectorSidecar()
+    @ObservationIgnored private let spotlightIndexer = SpotlightIndexingService()
+    @ObservationIgnored private let notificationCoordinator = TimelyNotificationCoordinator()
+    @ObservationIgnored private let linkMetadataFetcher = LinkMetadataFetcher()
+    @ObservationIgnored private let iCloudMirror = ICloudLibraryMirror()
     @ObservationIgnored private let manualRelationshipReason = "Manually related by you."
     @ObservationIgnored private var lastArchiveSignature: ArchiveSignature?
+    @ObservationIgnored private var pendingSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var lastSpotlightRefresh: Date?
 
-    init(fileManager: FileManager = .default) {
+    init(fileManager: FileManager = .default, storageDirectory: URL? = nil) {
         self.fileManager = fileManager
+        applicationDirectoryOverride = storageDirectory
+        disablesSystemIntegrations = storageDirectory != nil
     }
 
     var selectedItem: LightbulbItem? {
@@ -41,6 +60,67 @@ final class LightbulbStore {
         let attachmentCount = activeItems.reduce(0) { $0 + $1.attachments.count }
         let archiveText = archivedItems.isEmpty ? "" : ", \(archivedItems.count) archived"
         return "\(activeItems.count) lightbulbs, \(attachmentCount) attachments\(archiveText)"
+    }
+
+    var persistenceSummary: String {
+        if let recoveryMessage {
+            return recoveryMessage
+        }
+        let savedText = lastSavedAt.map { "Saved \($0.formatted(date: .omitted, time: .shortened))" } ?? "Not saved yet"
+        let snapshotText = lastWidgetSnapshotAt.map { "snapshot \($0.formatted(date: .omitted, time: .shortened))" } ?? "snapshot pending"
+        return "\(savedText); \(snapshotText)"
+    }
+
+    var syncSummary: String {
+        iCloudSyncStatus
+    }
+
+    var isSpotlightEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "lightbulb.spotlight.enabled") as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "lightbulb.spotlight.enabled")
+            Task {
+                if newValue {
+                    await refreshSystemIndexesAndNotifications()
+                } else {
+                    await spotlightIndexer.clear()
+                }
+            }
+        }
+    }
+
+    var areTimelyNotificationsEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: "lightbulb.notifications.nudges.enabled") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "lightbulb.notifications.nudges.enabled")
+            Task { await refreshSystemIndexesAndNotifications() }
+        }
+    }
+
+    var isDailyDigestEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: "lightbulb.notifications.digest.enabled") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "lightbulb.notifications.digest.enabled")
+            Task { await refreshSystemIndexesAndNotifications() }
+        }
+    }
+
+    var hideNotificationContent: Bool {
+        get { UserDefaults.standard.bool(forKey: "lightbulb.notifications.hideContent") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "lightbulb.notifications.hideContent")
+            Task { await refreshSystemIndexesAndNotifications() }
+        }
+    }
+
+    var isAppLockEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: "lightbulb.lock.enabled") }
+        set { UserDefaults.standard.set(newValue, forKey: "lightbulb.lock.enabled") }
+    }
+
+    var hasCompletedOnboarding: Bool {
+        get { UserDefaults.standard.bool(forKey: "lightbulb.onboarding.complete") }
+        set { UserDefaults.standard.set(newValue, forKey: "lightbulb.onboarding.complete") }
     }
 
     var activeItems: [LightbulbItem] {
@@ -170,7 +250,9 @@ final class LightbulbStore {
             try migrateLegacyStorageIfNeeded()
             try prepareDirectories()
             try load()
+            try mergeICloudMirrorIfNeeded()
             try drainIncomingCaptures()
+            try drainWidgetActions()
             if items.isEmpty {
                 selectedID = nil
                 try save()
@@ -393,11 +475,7 @@ final class LightbulbStore {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
         items[index].isPinned.toggle()
         items[index].updatedAt = .now
-        do {
-            try save()
-        } catch {
-            lastError = error.localizedDescription
-        }
+        saveSoon()
     }
 
     func retryEnrichment(for item: LightbulbItem) async {
@@ -829,11 +907,7 @@ final class LightbulbStore {
         guard let index = circuits.firstIndex(where: { $0.id == circuit.id }) else { return }
         circuits[index].isPinned.toggle()
         circuits[index].updatedAt = .now
-        do {
-            try save()
-        } catch {
-            lastError = error.localizedDescription
-        }
+        saveSoon()
     }
 
     func circuitDigest(for circuit: LightbulbCircuit) -> String {
@@ -1030,7 +1104,21 @@ final class LightbulbStore {
 
     func handleIncomingURL(_ url: URL) async {
         guard url.scheme == "lightbulb" else { return }
+        let pathComponents = url.pathComponents.filter { $0 != "/" }
+        if url.host() == "bulb", let rawID = pathComponents.first, let id = UUID(uuidString: rawID) {
+            selectedID = id
+            return
+        }
+        if url.host() == "circuit", let rawID = pathComponents.first, let id = UUID(uuidString: rawID) {
+            focusedCircuitID = id
+            return
+        }
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        if url.host() == "capture",
+           components?.queryItems?.contains(where: { $0.name == "text" }) != true {
+            requestCapturePresentation()
+            return
+        }
         let text = components?.queryItems?.first(where: { $0.name == "text" })?.value ?? url.absoluteString
         do {
             try await capture(text: text, link: nil, draftAttachments: [], sourceApp: "URL Scheme")
@@ -1039,15 +1127,113 @@ final class LightbulbStore {
         }
     }
 
+    func requestCapturePresentation() {
+        shouldOpenCapture = true
+        capturePresentationRequestID = UUID()
+    }
+
+    func consumeCapturePresentationRequest() {
+        shouldOpenCapture = false
+        capturePresentationRequestID = nil
+    }
+
+    func reviewCandidates(limit: Int = 10) -> [LightbulbItem] {
+        let cutoff = Date.now.addingTimeInterval(-14 * 86_400)
+        let pending = needsDecisionItems()
+            .filter { !$0.isPinned && !$0.isArchived && $0.reviewKeptAt == nil }
+        let stale = unfiledItems()
+            .filter { !$0.isPinned && $0.createdAt <= cutoff && ($0.reviewKeptAt ?? .distantPast) <= cutoff }
+            .sorted { $0.createdAt < $1.createdAt }
+        return Array(appendReviewUnique(pending + stale).prefix(limit))
+    }
+
+    func keepForReview(_ item: LightbulbItem) {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[index].reviewKeptAt = .now
+        items[index].updatedAt = .now
+        saveSoon()
+    }
+
+    func requestNotificationPermission() async -> Bool {
+        let granted = await notificationCoordinator.requestAuthorization()
+        if granted {
+            areTimelyNotificationsEnabled = true
+        }
+        return granted
+    }
+
+    func exportLibraryArchive() throws -> URL {
+        try save()
+        let timestamp = Self.exportDateFormatter.string(from: .now)
+        let url = exportsDirectory.appending(path: "Lightbulb-Library-\(timestamp).zip")
+        let archiveData = try Data(contentsOf: archiveURL)
+        try LibraryExporter(fileManager: fileManager).writeJSONZip(archiveData: archiveData, attachmentsDirectory: attachmentsDirectory, to: url)
+        lastExportURL = url
+        return url
+    }
+
+    func exportMarkdownFolder() throws -> URL {
+        try save()
+        let timestamp = Self.exportDateFormatter.string(from: .now)
+        let url = exportsDirectory.appending(path: "Lightbulb-Markdown-\(timestamp)", directoryHint: .isDirectory)
+        if fileManager.fileExists(atPath: url.path(percentEncoded: false)) {
+            try fileManager.removeItem(at: url)
+        }
+        let circuitMap = Dictionary(uniqueKeysWithValues: items.map { item in
+            (item.id, circuits(for: item))
+        })
+        try LibraryExporter(fileManager: fileManager).writeMarkdown(items: items, circuits: circuits, circuitsByItemID: circuitMap, to: url)
+        lastExportURL = url
+        return url
+    }
+
+    func importLibrary(from url: URL) async throws {
+        let isScoped = url.startAccessingSecurityScopedResource()
+        defer {
+            if isScoped { url.stopAccessingSecurityScopedResource() }
+        }
+        let data = try Data(contentsOf: url)
+        let archiveData: Data
+        if url.pathExtension.localizedCaseInsensitiveCompare("zip") == .orderedSame {
+            archiveData = try SimpleZipReader.data(named: "lightbulbs.json", in: data)
+        } else {
+            archiveData = data
+        }
+        let archive = try JSONDecoder.lightbulb.decode(LightbulbArchive.self, from: archiveData)
+        mergeImportedArchive(archive)
+        reconcileTagsWithItems()
+        reconcileCircuitsWithItems()
+        rebuildRelationships()
+        try save()
+    }
+
+    private func mergeICloudMirrorIfNeeded() throws {
+        guard !disablesSystemIntegrations else { return }
+        let result = iCloudMirror.loadArchive(fileManager: fileManager, localAttachmentsDirectory: attachmentsDirectory)
+        iCloudSyncStatus = result.status
+        guard let archive = result.archive else { return }
+        let before = Set(items.map(\.id))
+        mergeImportedArchive(archive)
+        reconcileTagsWithItems()
+        reconcileCircuitsWithItems()
+        rebuildRelationships()
+        let after = Set(items.map(\.id))
+        if after != before {
+            selectedID = selectedID.flatMap { item(id: $0)?.id } ?? activeItems.first?.id ?? items.first?.id
+        }
+    }
+
     func refreshFromSharedStorage() async {
         do {
             try prepareDirectories()
             let signature = try archiveSignature()
             let hasIncoming = try hasIncomingCaptures()
-            guard signature != lastArchiveSignature || hasIncoming else { return }
+            let hasWidgetActions = try hasPendingWidgetActions()
+            guard signature != lastArchiveSignature || hasIncoming || hasWidgetActions else { return }
             let currentSelection = selectedID
             try load()
             try drainIncomingCaptures()
+            try drainWidgetActions()
             reconcileTagsWithItems()
             reconcileCircuitsWithItems()
             rebuildRelationships()
@@ -1119,7 +1305,9 @@ final class LightbulbStore {
 
     private func processCapturedItem(itemID: UUID) async {
         await recognizeAttachmentText(itemID: itemID)
+        await fetchLinkMetadata(itemID: itemID)
         await enrich(itemID: itemID)
+        detectEcho(for: itemID)
     }
 
     private func recognizeAttachmentText(itemID: UUID) async {
@@ -1170,6 +1358,52 @@ final class LightbulbStore {
         } catch {
             lastError = error.localizedDescription
         }
+    }
+
+    private func fetchLinkMetadata(itemID: UUID) async {
+        guard let index = items.firstIndex(where: { $0.id == itemID }),
+              let url = items[index].linkURL,
+              items[index].linkMetadataTitle.isEmpty else {
+            return
+        }
+
+        guard let metadata = await linkMetadataFetcher.metadata(for: url) else { return }
+        guard let refreshedIndex = items.firstIndex(where: { $0.id == itemID }) else { return }
+        if !metadata.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            items[refreshedIndex].linkMetadataTitle = metadata.title
+        }
+        items[refreshedIndex].linkMetadataSummary = metadata.summary
+        items[refreshedIndex].updatedAt = .now
+        try? save()
+    }
+
+    private func detectEcho(for itemID: UUID) {
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
+        let source = items[index]
+        let sourceVector = currentMeaningVector(for: source)
+        guard !sourceVector.isEmpty else { return }
+
+        let match = activeItems
+            .filter { $0.id != source.id && $0.createdAt < source.createdAt && !$0.meaningVector.isEmpty }
+            .map { candidate in
+                (candidate, meaningVectorService.similarity(sourceVector, candidate.meaningVector))
+            }
+            .filter { $0.1 >= 0.82 }
+            .max { $0.1 < $1.1 }
+
+        guard let match else { return }
+        items[index].echoSourceID = match.0.id
+        items[index].echoMessage = "You've sparked this before — \(match.0.createdAt.formatted(.dateTime.month(.abbreviated).day()))."
+        items[index].relationships.append(
+            RelationshipSuggestion(
+                targetID: match.0.id,
+                targetTitle: match.0.displayTitle,
+                reason: "Recurring thought recognized locally.",
+                strength: min(1, match.1),
+                accepted: true
+            )
+        )
+        try? save()
     }
 
     private func rebuildRelationships() {
@@ -1945,6 +2179,58 @@ final class LightbulbStore {
         }
     }
 
+    private func appendReviewUnique(_ source: [LightbulbItem]) -> [LightbulbItem] {
+        var seen = Set<UUID>()
+        var result: [LightbulbItem] = []
+        for item in source where seen.insert(item.id).inserted {
+            result.append(item)
+        }
+        return result
+    }
+
+    private func mergeImportedArchive(_ archive: LightbulbArchive) {
+        var byItemID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        for incoming in archive.items {
+            if var existing = byItemID[incoming.id] {
+                existing.rawText = mergeUserText(existing.rawText, incoming.rawText, label: "Conflicted raw text")
+                existing.userNotes = mergeUserText(existing.userNotes, incoming.userNotes, label: "Conflicted notes")
+                existing.userTitle = mergeUserText(existing.userTitle, incoming.userTitle, label: "Conflicted title")
+                existing.generatedTitle = newer(existing.updatedAt, incoming.updatedAt) ? existing.generatedTitle : incoming.generatedTitle
+                existing.generatedSummary = newer(existing.updatedAt, incoming.updatedAt) ? existing.generatedSummary : incoming.generatedSummary
+                existing.generatedTags = uniqueStrings(existing.generatedTags + incoming.generatedTags)
+                existing.extractedEntities = uniqueStrings(existing.extractedEntities + incoming.extractedEntities)
+                existing.suggestedTopics = uniqueStrings(existing.suggestedTopics + incoming.suggestedTopics)
+                existing.attachments = Array(Set(existing.attachments + incoming.attachments))
+                existing.circuitMemberships = uniqueMemberships(existing.circuitMemberships + incoming.circuitMemberships)
+                existing.dismissedCircuitIDs = uniqueIDs(existing.dismissedCircuitIDs + incoming.dismissedCircuitIDs)
+                existing.dismissedRelationshipTargetIDs = uniqueIDs(existing.dismissedRelationshipTargetIDs + incoming.dismissedRelationshipTargetIDs)
+                existing.relationships = uniqueRelationshipSuggestions(existing.relationships + incoming.relationships)
+                existing.isPinned = existing.isPinned || incoming.isPinned
+                existing.isArchived = existing.isArchived && incoming.isArchived
+                existing.updatedAt = max(existing.updatedAt, incoming.updatedAt)
+                byItemID[incoming.id] = existing
+            } else {
+                byItemID[incoming.id] = incoming
+            }
+        }
+
+        items = Array(byItemID.values).sorted { $0.createdAt > $1.createdAt }
+        tags = tags + archive.tags
+        circuits = circuits + archive.circuits
+    }
+
+    private func mergeUserText(_ lhs: String, _ rhs: String, label: String) -> String {
+        let left = lhs.trimmingCharacters(in: .whitespacesAndNewlines)
+        let right = rhs.trimmingCharacters(in: .whitespacesAndNewlines)
+        if left.isEmpty { return rhs }
+        if right.isEmpty || left == right { return lhs }
+        return "\(lhs)\n\n\(label):\n\(rhs)"
+    }
+
+    private func newer(_ lhs: Date, _ rhs: Date) -> Bool {
+        lhs >= rhs
+    }
+
     private func relationshipScore(_ item: LightbulbItem) -> Double {
         item.relationships
             .filter { !$0.dismissed }
@@ -1963,6 +2249,7 @@ final class LightbulbStore {
         let vector = meaningVectorService.vector(for: items[index].searchableText)
         items[index].meaningVector = vector.values
         items[index].meaningVectorModel = vector.model
+        items[index].dominantLanguageCode = vector.languageCode
     }
 
     private func currentMeaningVector(for item: LightbulbItem) -> [Double] {
@@ -2183,6 +2470,11 @@ final class LightbulbStore {
         try fileManager.createDirectory(at: applicationDirectory, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: attachmentsDirectory, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: incomingDirectory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: snapshotsDirectory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: exportsDirectory, withIntermediateDirectories: true)
+        if let actionDirectory = SharedLightbulbPaths.actionDirectory(fileManager: fileManager) {
+            try fileManager.createDirectory(at: actionDirectory, withIntermediateDirectories: true)
+        }
     }
 
     private func hasIncomingCaptures() throws -> Bool {
@@ -2190,6 +2482,15 @@ final class LightbulbStore {
             return false
         }
         return try fileManager.contentsOfDirectory(at: incomingDirectory, includingPropertiesForKeys: nil)
+            .contains { $0.pathExtension == "json" }
+    }
+
+    private func hasPendingWidgetActions() throws -> Bool {
+        guard let actionDirectory = SharedLightbulbPaths.actionDirectory(fileManager: fileManager),
+              fileManager.fileExists(atPath: actionDirectory.path(percentEncoded: false)) else {
+            return false
+        }
+        return try fileManager.contentsOfDirectory(at: actionDirectory, includingPropertiesForKeys: nil)
             .contains { $0.pathExtension == "json" }
     }
 
@@ -2231,6 +2532,44 @@ final class LightbulbStore {
 
         if didInsert {
             items.sort { $0.createdAt > $1.createdAt }
+        }
+    }
+
+    private func drainWidgetActions() throws {
+        guard let actionDirectory = SharedLightbulbPaths.actionDirectory(fileManager: fileManager),
+              fileManager.fileExists(atPath: actionDirectory.path(percentEncoded: false)) else {
+            return
+        }
+        let files = try fileManager.contentsOfDirectory(at: actionDirectory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard !files.isEmpty else { return }
+
+        var didMutate = false
+        for file in files {
+            defer { try? fileManager.removeItem(at: file) }
+            guard let data = try? Data(contentsOf: file),
+                  let action = try? JSONDecoder.lightbulbV3.decode(WidgetAction.self, from: data) else {
+                continue
+            }
+            switch action.kind {
+            case .completeListItem:
+                guard let index = items.firstIndex(where: { $0.id == action.itemID }),
+                      !items[index].isArchived else { continue }
+                let now = Date()
+                items[index].isCompleted = true
+                items[index].isArchived = true
+                items[index].completedAt = now
+                items[index].archivedAt = now
+                items[index].updatedAt = now
+                didMutate = true
+            }
+        }
+
+        if didMutate {
+            reconcileCircuitsWithItems()
+            rebuildRelationships()
+            try save()
         }
     }
 
@@ -2286,12 +2625,34 @@ final class LightbulbStore {
             return
         }
         let data = try Data(contentsOf: archiveURL)
-        let archive = try JSONDecoder.lightbulb.decode(LightbulbArchive.self, from: data)
+        let archive: LightbulbArchive
+        do {
+            archive = try JSONDecoder.lightbulb.decode(LightbulbArchive.self, from: data)
+            recoveryMessage = nil
+        } catch {
+            let snapshotStore = ArchiveSnapshotStore(fileManager: fileManager, snapshotsDirectory: snapshotsDirectory, maximumSnapshots: 5)
+            guard let recovered = snapshotStore.newestDecodableSnapshot() else { throw error }
+            archive = recovered.archive
+            recoveryMessage = "Recovered from a local snapshot after the main archive could not be read."
+            let recoveredData = try JSONEncoder.lightbulb.encode(recovered.archive)
+            try recoveredData.write(to: archiveURL, options: [.atomic])
+        }
         items = archive.items.sorted { $0.createdAt > $1.createdAt }
         tags = archive.tags
         circuits = archive.circuits
+        hydrateMeaningVectorsFromSidecar()
         normalizeLoadedScaleTestItems()
         lastArchiveSignature = try archiveSignature()
+    }
+
+    private func hydrateMeaningVectorsFromSidecar() {
+        let sidecar = meaningVectorSidecar.load(from: meaningVectorURL, fileManager: fileManager)
+        guard !sidecar.isEmpty else { return }
+        for index in items.indices {
+            guard let stored = sidecar[items[index].id] else { continue }
+            items[index].meaningVector = stored.values
+            items[index].meaningVectorModel = stored.model
+        }
     }
 
     private func normalizeLoadedScaleTestItems() {
@@ -2315,15 +2676,123 @@ final class LightbulbStore {
     }
 
     private func save() throws {
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
         reconcileTagsWithItems()
         reconcileCircuitsWithItems()
         let archive = LightbulbArchive(schemaVersion: 3, items: items, tags: tags, circuits: circuits)
         let data = try JSONEncoder.lightbulb.encode(archive)
+        try meaningVectorSidecar.save(items: items, to: meaningVectorURL, fileManager: fileManager)
+        let snapshots = ArchiveSnapshotStore(fileManager: fileManager, snapshotsDirectory: snapshotsDirectory, maximumSnapshots: 5)
+        try snapshots.rotateCurrentArchiveIfNeeded(at: archiveURL)
         try data.write(to: archiveURL, options: [.atomic])
         lastArchiveSignature = try archiveSignature()
+        lastSavedAt = .now
+        if !disablesSystemIntegrations {
+            iCloudSyncStatus = (try? iCloudMirror.mirror(
+                archiveData: data,
+                attachmentsDirectory: attachmentsDirectory,
+                fileManager: fileManager
+            )) ?? "iCloud Drive mirror could not update."
+            try writeWidgetSnapshot()
+            Task { await refreshSystemIndexesAndNotifications() }
+        }
+    }
+
+    private func saveSoon() {
+        pendingSaveTask?.cancel()
+        pendingSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            await MainActor.run {
+                guard let self else { return }
+                do {
+                    try self.save()
+                } catch {
+                    self.lastError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func flushPendingSave() async {
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
+        do {
+            try save()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    private func writeWidgetSnapshot() throws {
+        let resurfaced = resurfacedItems(limit: 1).first
+        let spark = resurfaced.map { widgetBulbSnapshot(for: $0.item, reason: $0.reason) }
+        let pinnedLists = activeCircuits
+            .filter { $0.kind == .list && $0.isPinned }
+            .prefix(4)
+            .map { circuit in
+                WidgetCircuitSnapshot(
+                    id: circuit.id,
+                    name: circuit.name,
+                    colorName: circuit.colorName,
+                    symbolName: circuit.symbolName,
+                    openItems: items(for: circuit).prefix(5).map { widgetBulbSnapshot(for: $0, reason: "Pinned list item") },
+                    url: URL(string: "lightbulb://circuit/\(circuit.id.uuidString)")!
+                )
+            }
+        let snapshot = WidgetSnapshot(
+            generatedAt: .now,
+            spark: spark,
+            timelyCount: timelyItems(limit: 20).count,
+            pinnedLists: Array(pinnedLists),
+            recentBulbs: recentItems(limit: 4).map { widgetBulbSnapshot(for: $0, reason: "Recently saved") }
+        )
+        try SharedSnapshotIO.writeSnapshot(snapshot, fileManager: fileManager)
+        lastWidgetSnapshotAt = snapshot.generatedAt
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    private func widgetBulbSnapshot(for item: LightbulbItem, reason: String) -> WidgetBulbSnapshot {
+        let circuit = circuits(for: item).first
+        return WidgetBulbSnapshot(
+            id: item.id,
+            title: item.displayTitle,
+            excerpt: item.generatedSummary.isEmpty ? String(item.rawText.prefix(120)) : item.generatedSummary,
+            reason: reason,
+            circuitName: circuit?.name ?? "Inbox",
+            colorName: circuit?.colorName ?? "orange",
+            symbolName: circuit?.symbolName ?? "lightbulb",
+            isTimely: item.timeSensitivity == "now" || item.timeSensitivity == "soon",
+            url: URL(string: "lightbulb://bulb/\(item.id.uuidString)")!
+        )
+    }
+
+    private func refreshSystemIndexesAndNotifications() async {
+        let circuitMap = Dictionary(uniqueKeysWithValues: items.map { item in
+            (item.id, circuits(for: item))
+        })
+        await spotlightIndexer.updateIndex(
+            items: items,
+            circuitsByItemID: circuitMap,
+            isEnabled: isSpotlightEnabled
+        )
+        await notificationCoordinator.refresh(
+            items: items,
+            settings: TimelyNotificationCoordinator.Settings(
+                nudgesEnabled: areTimelyNotificationsEnabled,
+                dailyDigestEnabled: isDailyDigestEnabled,
+                hideContent: hideNotificationContent,
+                digestHour: 9,
+                digestMinute: 0
+            )
+        )
+        lastSpotlightRefresh = .now
     }
 
     private var applicationDirectory: URL {
+        if let applicationDirectoryOverride {
+            return applicationDirectoryOverride
+        }
         if let groupURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier) {
             return groupURL.appending(path: "Lightbulb", directoryHint: .isDirectory)
         }
@@ -2338,8 +2807,20 @@ final class LightbulbStore {
         applicationDirectory.appending(path: "Incoming", directoryHint: .isDirectory)
     }
 
+    private var snapshotsDirectory: URL {
+        applicationDirectory.appending(path: "Snapshots", directoryHint: .isDirectory)
+    }
+
+    private var exportsDirectory: URL {
+        applicationDirectory.appending(path: "Exports", directoryHint: .isDirectory)
+    }
+
     private var archiveURL: URL {
         applicationDirectory.appending(path: "lightbulbs.json")
+    }
+
+    private var meaningVectorURL: URL {
+        applicationDirectory.appending(path: "meaning-vectors-v1.bin")
     }
 
     private var legacyApplicationDirectory: URL {
@@ -2360,6 +2841,13 @@ final class LightbulbStore {
         let size = attributes[.size] as? NSNumber
         return ArchiveSignature(modifiedAt: modifiedAt, size: size?.intValue ?? 0)
     }
+
+    private static let exportDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        return formatter
+    }()
 }
 
 private struct ArchiveSignature: Equatable {

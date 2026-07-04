@@ -58,6 +58,10 @@ struct LightbulbDetailView: View {
                 .accessibilityIdentifier(item.isArchived ? "restore-lightbulb-button" : "archive-lightbulb-button")
 
                 Menu {
+                    ShareLink(item: shareText) {
+                        Label("Share as Text", systemImage: "square.and.arrow.up")
+                    }
+
                     Button(role: .destructive) {
                         isConfirmingDelete = true
                     } label: {
@@ -114,6 +118,19 @@ struct LightbulbDetailView: View {
         }
         .padding(18)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private var shareText: String {
+        var lines = ["# \(item.displayTitle)", "", item.rawText]
+        if !item.userNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            lines.append("")
+            lines.append("Notes: \(item.userNotes)")
+        }
+        if let linkURL = item.linkURL {
+            lines.append("")
+            lines.append(linkURL.absoluteString)
+        }
+        return lines.joined(separator: "\n")
     }
 
     private var rawEditor: some View {
