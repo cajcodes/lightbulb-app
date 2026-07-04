@@ -59,9 +59,9 @@ struct SettingsView: View {
                 )
 
                 SettingsRow(
-                    title: "Sync",
+                    title: "Device Sync",
                     subtitle: store.syncSummary,
-                    symbol: "icloud"
+                    symbol: "arrow.triangle.2.circlepath"
                 )
             } header: {
                 Text("Trust")

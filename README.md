@@ -43,7 +43,6 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 - Optional timely nudges, optional daily digest, and hidden-content notification mode
 - Library backup export as a zip, human-readable Markdown export, and backup import/merge
 - Per-bulb and per-circuit share-out as clean text/Markdown
-- iCloud Drive mirror for the archive and attachments when the signed app has an iCloud container
 - Local snapshot recovery and vector sidecar storage, so the main archive no longer carries embedding arrays
 - First-run onboarding, optional Face ID/Touch ID app lock, and a two-minute Inbox tidy session
 - Link previews, echo detection for recurring thoughts, screenshot-aware attachments, and voice-note recording
@@ -61,8 +60,7 @@ Lightbulb is a native iPhone and iPad app for capturing stray thoughts, links, s
 - Xcode beta is installed at `/Applications/Xcode-beta.app`. The regular Xcode is currently selected globally, so command-line builds should use `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer`.
 - The Share Sheet extension uses the shared app group `group.com.cajcodes.lightbulb`. If a physical-device build asks for signing repair, enable App Groups for both the app and the Share Extension target in Xcode.
 - The widget extension also uses `group.com.cajcodes.lightbulb`. Enable App Groups for the app, Share Extension, and Widget Extension when signing for devices.
-- The iCloud mirror uses the `iCloud.com.cajcodes.lightbulb` document container. It stays quiet when iCloud is unavailable or the entitlement is not active.
-- CKSyncEngine is present in the iOS 27 SDK, but this pass uses an iCloud Drive mirror plus merge policy instead of record-level CloudKit sync. That is easier to verify on beta devices and keeps the local archive readable.
+- iCloud and CloudKit sync are intentionally disabled for this build so it can be signed with a personal Apple development team. Use backup export/import between devices for now.
 - Voice capture records a local audio attachment. Live transcription is intentionally not wired into the save path yet because the iOS 27 speech APIs need a dedicated device pass.
 
 ## Verified In Simulator
@@ -132,7 +130,6 @@ On the iPhone 15 Pro Max:
 - Check a pinned-list item from the widget, open Lightbulb, and confirm the item is completed.
 - Capture one thought twice with similar wording and confirm the second detail view recognizes the earlier echo.
 - Seed or create at least ten old unfiled bulbs, run the 2-minute tidy, and confirm the entry point disappears when the backlog is healthy.
-- With the same signed build on both devices and iCloud enabled, create a bulb on the iPhone, open the iPad, and confirm the iCloud Drive mirror pulls it in.
 - Force quit and relaunch to confirm persistence.
 - Check the AI status panel for Foundation Models availability.
 
@@ -150,7 +147,7 @@ On the iPad mini (A17 Pro):
 ## Not In This Pass Yet
 
 - Live on-device transcription for voice notes
-- Record-level CloudKit sync through CKSyncEngine
+- iCloud/CloudKit device sync
 - A configurable widget picker for choosing exactly which pinned list appears
 - Full App Entity support for opening named circuits directly from Shortcuts
 

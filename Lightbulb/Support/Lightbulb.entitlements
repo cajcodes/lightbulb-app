@@ -6,13 +6,5 @@
 	<array>
 		<string>group.com.cajcodes.lightbulb</string>
 	</array>
-	<key>com.apple.developer.icloud-container-identifiers</key>
-	<array>
-		<string>iCloud.com.cajcodes.lightbulb</string>
-	</array>
-	<key>com.apple.developer.icloud-services</key>
-	<array>
-		<string>CloudDocuments</string>
-	</array>
 </dict>
 </plist>

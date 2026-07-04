@@ -24,7 +24,6 @@ final class LightbulbStore {
     var lastSavedAt: Date?
     var lastWidgetSnapshotAt: Date?
     var lastExportURL: URL?
-    var iCloudSyncStatus = "iCloud Drive mirror has not run yet."
 
     @ObservationIgnored private let fileManager: FileManager
     @ObservationIgnored private let applicationDirectoryOverride: URL?
@@ -35,7 +34,6 @@ final class LightbulbStore {
     @ObservationIgnored private let spotlightIndexer = SpotlightIndexingService()
     @ObservationIgnored private let notificationCoordinator = TimelyNotificationCoordinator()
     @ObservationIgnored private let linkMetadataFetcher = LinkMetadataFetcher()
-    @ObservationIgnored private let iCloudMirror = ICloudLibraryMirror()
     @ObservationIgnored private let manualRelationshipReason = "Manually related by you."
     @ObservationIgnored private var lastArchiveSignature: ArchiveSignature?
     @ObservationIgnored private var pendingSaveTask: Task<Void, Never>?
@@ -72,7 +70,7 @@ final class LightbulbStore {
     }
 
     var syncSummary: String {
-        iCloudSyncStatus
+        "Off in this build. Use backup export/import between devices."
     }
 
     var isSpotlightEnabled: Bool {
@@ -250,7 +248,6 @@ final class LightbulbStore {
             try migrateLegacyStorageIfNeeded()
             try prepareDirectories()
             try load()
-            try mergeICloudMirrorIfNeeded()
             try drainIncomingCaptures()
             try drainWidgetActions()
             if items.isEmpty {
@@ -1205,22 +1202,6 @@ final class LightbulbStore {
         reconcileCircuitsWithItems()
         rebuildRelationships()
         try save()
-    }
-
-    private func mergeICloudMirrorIfNeeded() throws {
-        guard !disablesSystemIntegrations else { return }
-        let result = iCloudMirror.loadArchive(fileManager: fileManager, localAttachmentsDirectory: attachmentsDirectory)
-        iCloudSyncStatus = result.status
-        guard let archive = result.archive else { return }
-        let before = Set(items.map(\.id))
-        mergeImportedArchive(archive)
-        reconcileTagsWithItems()
-        reconcileCircuitsWithItems()
-        rebuildRelationships()
-        let after = Set(items.map(\.id))
-        if after != before {
-            selectedID = selectedID.flatMap { item(id: $0)?.id } ?? activeItems.first?.id ?? items.first?.id
-        }
     }
 
     func refreshFromSharedStorage() async {
@@ -2689,11 +2670,6 @@ final class LightbulbStore {
         lastArchiveSignature = try archiveSignature()
         lastSavedAt = .now
         if !disablesSystemIntegrations {
-            iCloudSyncStatus = (try? iCloudMirror.mirror(
-                archiveData: data,
-                attachmentsDirectory: attachmentsDirectory,
-                fileManager: fileManager
-            )) ?? "iCloud Drive mirror could not update."
             try writeWidgetSnapshot()
             Task { await refreshSystemIndexesAndNotifications() }
         }
