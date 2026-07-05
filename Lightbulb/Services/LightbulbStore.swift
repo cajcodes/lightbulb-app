@@ -1591,8 +1591,10 @@ final class LightbulbStore {
             append(name: circuit.name, kind: circuit.kind, source: .existingCircuit)
         }
 
-        if inferredCircuitKind(for: "Groceries", item: item) == .list {
+        if CaptureListHeuristics.hasGrocerySignal(item: item) {
             append(name: "Groceries", kind: .list, source: .listSignal)
+        } else if CaptureListHeuristics.hasTodoSignal(item: item) {
+            append(name: "To Do", kind: .list, source: .listSignal)
         }
 
         return candidates
@@ -1605,7 +1607,7 @@ final class LightbulbStore {
     ) -> CircuitAssignmentDecision {
         let nameMatch = candidate.circuitID.flatMap(circuit(id:)).map { circuitNameEvidence(circuit: $0, item: item) } ?? 0
         let facetMatch = candidate.circuitID.flatMap(circuit(id:)).map { facetEvidence(circuit: $0, item: item) } ?? facetEvidence(name: candidate.name, item: item)
-        let listMatch = candidate.kind == .list && inferredCircuitKind(for: candidate.name, item: item) == .list ? 0.95 : 0
+        let listMatch = candidate.kind == .list && CaptureListHeuristics.matchesListCircuit(named: candidate.name, item: item) ? 0.95 : 0
         let semanticMatch = candidate.circuitID.flatMap { semanticSimilarity(item: item, circuitID: $0) } ?? 0
 
         var confidence = max(nameMatch, facetMatch, listMatch)
@@ -1624,6 +1626,10 @@ final class LightbulbStore {
             confidence = max(confidence, 0.95)
         case .existingCircuit:
             break
+        }
+
+        if candidate.kind == .list && listMatch == 0 {
+            confidence = min(confidence, 0.56)
         }
 
         if isGenericCircuitName(candidate.name), listMatch == 0 {
@@ -1862,18 +1868,7 @@ final class LightbulbStore {
     }
 
     private func inferredCircuitKind(for name: String, item: LightbulbItem) -> LightbulbCircuitKind {
-        let normalized = TagNormalizer.normalized(name)
-        let text = TagNormalizer.normalized(item.searchableText)
-        if normalized.contains("grocery") ||
-            normalized.contains("shopping") ||
-            normalized.contains("todo") ||
-            normalized.contains("checklist") ||
-            text.contains("pick up") ||
-            text.contains("buy ") ||
-            item.captureIntent == "buy" {
-            return .list
-        }
-        return .idea
+        CaptureListHeuristics.inferredCircuitKind(for: name, item: item)
     }
 
     private func listCircuitName(_ name: String) -> String {

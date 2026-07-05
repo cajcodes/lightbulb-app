@@ -422,7 +422,7 @@ struct EnrichmentService: Sendable {
 
     private func inferIntent(from text: String) -> String {
         let lower = text.lowercased()
-        if hasListSignals(in: lower) { return "buy" }
+        if CaptureListHeuristics.hasGrocerySignal(text: lower) { return "buy" }
         if lower.contains("write") || lower.contains("novel") || lower.contains("character") { return "write" }
         if lower.contains("research") || lower.contains("article") || lower.contains("look up") { return "research" }
         if lower.contains("call ") || lower.contains("email ") || lower.contains("text ") { return "contact" }
@@ -460,7 +460,7 @@ struct EnrichmentService: Sendable {
             }
         }
 
-        if names.isEmpty, intent == "buy" || hasListSignals(in: text.lowercased()) {
+        if names.isEmpty, CaptureListHeuristics.hasGrocerySignal(text: text, intent: intent) {
             if let existingList = existingCircuits.first(where: { circuit in
                 circuit.kind == .list &&
                 (TagNormalizer.areSimilar(circuit.name, "Groceries") ||
@@ -527,10 +527,10 @@ struct EnrichmentService: Sendable {
             topics.append(contentsOf: repeatedTerms.map { TagNormalizer.displayName($0, type: .topic) })
         }
 
-        if hasListSignals(in: text.lowercased()) {
+        if CaptureListHeuristics.hasGrocerySignal(text: text) {
             topics.append("groceries")
         }
-        if tokenSet.contains("todo") || tokenSet.contains("task") {
+        if CaptureListHeuristics.hasTodoSignal(text: text) || tokenSet.contains("todo") || tokenSet.contains("task") {
             topics.append("todo")
         }
 
@@ -574,18 +574,7 @@ struct EnrichmentService: Sendable {
     }
 
     private func hasListSignals(in lowercasedText: String) -> Bool {
-        let signals = [
-            "buy", "pick up", "pickup", "shopping", "grocery", "groceries",
-            "supermarket", "market", "list", "need to get"
-        ]
-        let groceryItems = [
-            "milk", "eggs", "coffee", "bread", "bananas", "beans",
-            "paper towels", "cheese", "butter", "rice", "pasta"
-        ]
-        if signals.contains(where: { lowercasedText.contains($0) }) { return true }
-        return groceryItems.contains { item in
-            lowercasedText.range(of: #"(^|\W)\#(NSRegularExpression.escapedPattern(for: item))(\W|$)"#, options: .regularExpression) != nil
-        }
+        CaptureListHeuristics.hasAnyListSignal(text: lowercasedText)
     }
 
     private func containsPhrase(_ phrase: String, inNormalizedText normalizedText: String) -> Bool {

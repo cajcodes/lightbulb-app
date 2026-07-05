@@ -4,6 +4,147 @@ import LinkPresentation
 import UniformTypeIdentifiers
 import UserNotifications
 
+enum CaptureListHeuristics {
+    static func hasAnyListSignal(item: LightbulbItem) -> Bool {
+        hasAnyListSignal(text: item.searchableText, intent: item.captureIntent, kind: item.captureKind)
+    }
+
+    static func hasGrocerySignal(item: LightbulbItem) -> Bool {
+        hasGrocerySignal(text: item.searchableText, intent: item.captureIntent, kind: item.captureKind)
+    }
+
+    static func hasTodoSignal(item: LightbulbItem) -> Bool {
+        hasTodoSignal(text: item.searchableText, intent: item.captureIntent, kind: item.captureKind)
+    }
+
+    static func hasAnyListSignal(text: String, intent: String = "", kind: String = "") -> Bool {
+        hasGrocerySignal(text: text, intent: intent, kind: kind) ||
+            hasTodoSignal(text: text, intent: intent, kind: kind) ||
+            containsAnyPhrase(
+                in: normalized(text),
+                phrases: [
+                    "shopping list",
+                    "grocery list",
+                    "task list",
+                    "packing list",
+                    "checklist",
+                    "need to get",
+                    "need to buy"
+                ]
+            ) ||
+            normalized(intent) == "buy" ||
+            normalized(kind) == "list item"
+    }
+
+    static func hasGrocerySignal(text: String, intent: String = "", kind: String = "") -> Bool {
+        let normalizedText = normalized(text)
+        if containsAnyPhrase(
+            in: normalizedText,
+            phrases: [
+                "grocery",
+                "groceries",
+                "grocery shopping",
+                "shopping list",
+                "supermarket"
+            ]
+        ) {
+            return true
+        }
+
+        let groceryItemCount = groceryItems.filter { containsWord($0, in: normalizedText) }.count
+        if groceryItemCount >= 2 { return true }
+        if groceryItemCount == 1 {
+            return containsAnyPhrase(
+                in: normalizedText,
+                phrases: ["buy", "pick up", "need to buy", "need to get", "out of", "shopping"]
+            ) || normalized(intent) == "buy" || normalized(kind) == "list item"
+        }
+        return false
+    }
+
+    static func hasTodoSignal(text: String, intent: String = "", kind: String = "") -> Bool {
+        let normalizedText = normalized(text)
+        if containsAnyPhrase(
+            in: normalizedText,
+            phrases: [
+                "todo",
+                "to do",
+                "task list",
+                "checklist",
+                "pick up",
+                "remind me to"
+            ]
+        ) {
+            return true
+        }
+        if normalized(kind) == "task" || normalized(kind) == "list item" {
+            return true
+        }
+        return normalized(intent) == "buy" && !hasGrocerySignal(text: text, intent: intent, kind: kind)
+    }
+
+    static func matchesListCircuit(named name: String, item: LightbulbItem) -> Bool {
+        let normalizedName = normalized(name)
+        if isGroceryCircuitName(normalizedName) {
+            return hasGrocerySignal(item: item)
+        }
+        if isTodoCircuitName(normalizedName) {
+            return hasTodoSignal(item: item)
+        }
+        return hasAnyListSignal(item: item) &&
+            containsAnyPhrase(in: normalized(item.searchableText), phrases: [normalizedName])
+    }
+
+    static func inferredCircuitKind(for name: String, item: LightbulbItem) -> LightbulbCircuitKind {
+        let normalizedName = normalized(name)
+        if matchesListCircuit(named: name, item: item) ||
+            (hasAnyListSignal(item: item) && normalizedName.contains("list")) ||
+            (hasAnyListSignal(item: item) && normalizedName.contains("checklist")) {
+            return .list
+        }
+        return .idea
+    }
+
+    private static let groceryItems = [
+        "milk", "eggs", "coffee", "bread", "banana", "bananas", "beans",
+        "paper towels", "cheese", "butter", "rice", "pasta", "cereal",
+        "yogurt", "lettuce", "tomatoes", "apples", "chicken"
+    ]
+
+    private static func normalized(_ value: String) -> String {
+        TagNormalizer.normalized(value)
+    }
+
+    private static func isGroceryCircuitName(_ normalizedName: String) -> Bool {
+        normalizedName.contains("grocery") || normalizedName.contains("groceries") || normalizedName.contains("shopping")
+    }
+
+    private static func isTodoCircuitName(_ normalizedName: String) -> Bool {
+        normalizedName.contains("todo") ||
+            normalizedName.contains("to do") ||
+            normalizedName.contains("task") ||
+            normalizedName.contains("checklist")
+    }
+
+    private static func containsAnyPhrase(in text: String, phrases: [String]) -> Bool {
+        phrases.contains { phrase in
+            let normalizedPhrase = normalized(phrase)
+            guard !normalizedPhrase.isEmpty else { return false }
+            return text.range(
+                of: #"(^|\W)\#(NSRegularExpression.escapedPattern(for: normalizedPhrase))(\W|$)"#,
+                options: .regularExpression
+            ) != nil
+        }
+    }
+
+    private static func containsWord(_ word: String, in text: String) -> Bool {
+        text.range(
+            of: #"(^|\W)\#(NSRegularExpression.escapedPattern(for: normalized(word)))(\W|$)"#,
+            options: .regularExpression
+        ) != nil
+    }
+}
+
 struct MeaningVectorSidecar {
     private struct Archive: Codable {
         var schemaVersion: Int

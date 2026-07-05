@@ -23,6 +23,51 @@ final class LightbulbV3Tests: XCTestCase {
     }
 
     @MainActor
+    func testGroceryHeuristicsIgnoreStoryIdeasAndSharedArticles() {
+        let story = LightbulbItem(
+            rawText: "ship city story idea: recovery group on moon gabriel visits.",
+            generatedTitle: "moon recovery group story",
+            generatedSummary: "ship city story idea: recovery group on moon gabriel visits.",
+            generatedTags: ["idea", "remember", "soon"],
+            extractedEntities: ["gabriel"],
+            suggestedTopics: ["ai"],
+            captureKind: "idea",
+            captureIntent: "remember"
+        )
+        XCTAssertFalse(CaptureListHeuristics.hasGrocerySignal(item: story))
+        XCTAssertFalse(CaptureListHeuristics.matchesListCircuit(named: "Groceries", item: story))
+
+        let sharedArticle = LightbulbItem(
+            rawText: "Article questioning if moral ambition can replace effective altruism.",
+            linkURL: URL(string: "https://example.com/effective-altruism"),
+            linkMetadataTitle: "Effective altruism and moral ambition",
+            generatedSummary: "Article questioning if moral ambition can replace effective altruism.",
+            generatedTags: ["article", "reference"],
+            suggestedTopics: ["ethics"],
+            captureKind: "reference",
+            captureIntent: "remember"
+        )
+        XCTAssertFalse(CaptureListHeuristics.hasGrocerySignal(item: sharedArticle))
+        XCTAssertFalse(CaptureListHeuristics.matchesListCircuit(named: "Groceries", item: sharedArticle))
+
+        let coffeeMeeting = LightbulbItem(rawText: "coffee with Sam about the map pitch")
+        XCTAssertFalse(CaptureListHeuristics.hasGrocerySignal(item: coffeeMeeting))
+        XCTAssertFalse(CaptureListHeuristics.matchesListCircuit(named: "Groceries", item: coffeeMeeting))
+    }
+
+    @MainActor
+    func testGroceryHeuristicsStillCatchActualGroceryNotes() {
+        let item = LightbulbItem(
+            rawText: "need to buy milk and eggs",
+            captureKind: "list item",
+            captureIntent: "buy"
+        )
+
+        XCTAssertTrue(CaptureListHeuristics.hasGrocerySignal(item: item))
+        XCTAssertTrue(CaptureListHeuristics.matchesListCircuit(named: "Groceries", item: item))
+    }
+
+    @MainActor
     func testSearchFindsSyntheticCircuitContent() {
         let store = LightbulbStore(storageDirectory: temporaryDirectory())
         let circuit = LightbulbCircuit(name: "Black Harbour")
