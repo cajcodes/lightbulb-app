@@ -4,17 +4,36 @@ import LinkPresentation
 import UniformTypeIdentifiers
 import UserNotifications
 
+enum CaptureSourceText {
+    static func text(for item: LightbulbItem) -> String {
+        let attachmentText = item.attachments
+            .flatMap { [$0.originalName, $0.ocrText, $0.imageDescription] }
+            .joined(separator: " ")
+        return [
+            item.rawText,
+            item.userTitle,
+            item.userNotes,
+            item.linkURL?.absoluteString ?? "",
+            item.linkMetadataTitle,
+            item.linkMetadataSummary,
+            attachmentText
+        ]
+        .joined(separator: " ")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 enum CaptureListHeuristics {
     static func hasAnyListSignal(item: LightbulbItem) -> Bool {
-        hasAnyListSignal(text: item.searchableText, intent: item.captureIntent, kind: item.captureKind)
+        hasAnyListSignal(text: CaptureSourceText.text(for: item), intent: item.captureIntent, kind: item.captureKind)
     }
 
     static func hasGrocerySignal(item: LightbulbItem) -> Bool {
-        hasGrocerySignal(text: item.searchableText, intent: item.captureIntent, kind: item.captureKind)
+        hasGrocerySignal(text: CaptureSourceText.text(for: item), intent: item.captureIntent, kind: item.captureKind)
     }
 
     static func hasTodoSignal(item: LightbulbItem) -> Bool {
-        hasTodoSignal(text: item.searchableText, intent: item.captureIntent, kind: item.captureKind)
+        hasTodoSignal(text: CaptureSourceText.text(for: item), intent: item.captureIntent, kind: item.captureKind)
     }
 
     static func hasAnyListSignal(text: String, intent: String = "", kind: String = "") -> Bool {
@@ -54,6 +73,7 @@ enum CaptureListHeuristics {
         let groceryItemCount = groceryItems.filter { containsWord($0, in: normalizedText) }.count
         if groceryItemCount >= 2 { return true }
         if groceryItemCount == 1 {
+            if looksLikeBareGroceryItem(normalizedText) { return true }
             return containsAnyPhrase(
                 in: normalizedText,
                 phrases: ["buy", "pick up", "need to buy", "need to get", "out of", "shopping"]
@@ -92,7 +112,7 @@ enum CaptureListHeuristics {
             return hasTodoSignal(item: item)
         }
         return hasAnyListSignal(item: item) &&
-            containsAnyPhrase(in: normalized(item.searchableText), phrases: [normalizedName])
+            containsAnyPhrase(in: normalized(CaptureSourceText.text(for: item)), phrases: [normalizedName])
     }
 
     static func inferredCircuitKind(for name: String, item: LightbulbItem) -> LightbulbCircuitKind {
@@ -109,6 +129,19 @@ enum CaptureListHeuristics {
         "milk", "eggs", "coffee", "bread", "banana", "bananas", "beans",
         "paper towels", "cheese", "butter", "rice", "pasta", "cereal",
         "yogurt", "lettuce", "tomatoes", "apples", "chicken"
+    ]
+
+    private static let groceryQuantityWords: Set<String> = [
+        "a", "an", "the", "some", "one", "two", "three", "four", "five",
+        "can", "cans", "bag", "bags", "box", "boxes", "jar", "jars",
+        "bottle", "bottles", "pack", "packs", "lb", "lbs", "pound", "pounds",
+        "dozen"
+    ]
+
+    private static let groceryDescriptorWords: Set<String> = [
+        "black", "red", "white", "green", "brown", "whole", "skim", "oat",
+        "almond", "canned", "frozen", "fresh", "organic", "dry", "dried",
+        "sliced", "shredded", "plain", "greek"
     ]
 
     private static func normalized(_ value: String) -> String {
@@ -142,6 +175,111 @@ enum CaptureListHeuristics {
             of: #"(^|\W)\#(NSRegularExpression.escapedPattern(for: normalized(word)))(\W|$)"#,
             options: .regularExpression
         ) != nil
+    }
+
+    private static func looksLikeBareGroceryItem(_ text: String) -> Bool {
+        let tokens = text
+            .split(separator: " ")
+            .map(String.init)
+            .filter { token in
+                Int(token) == nil && !groceryQuantityWords.contains(token)
+            }
+        guard !tokens.isEmpty, tokens.count <= 3 else { return false }
+
+        let compact = tokens.joined(separator: " ")
+        let normalizedItems = groceryItems.map(normalized)
+        if normalizedItems.contains(compact) { return true }
+
+        for item in normalizedItems {
+            guard compact.hasSuffix(" \(item)") else { continue }
+            let prefix = compact.dropLast(item.count).trimmingCharacters(in: .whitespaces)
+            guard !prefix.isEmpty else { return true }
+            let prefixTokens = prefix.split(separator: " ").map(String.init)
+            if prefixTokens.allSatisfy({ groceryDescriptorWords.contains($0) }) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+enum CaptureFacetHeuristics {
+    static func hasAISignal(item: LightbulbItem) -> Bool {
+        hasAISignal(text: CaptureSourceText.text(for: item))
+    }
+
+    static func hasAISignal(text: String) -> Bool {
+        containsAnyPhrase(
+            in: normalized(text),
+            phrases: aiEvidencePhrases
+        )
+    }
+
+    static func filteredFacets(_ values: [String], item: LightbulbItem) -> [String] {
+        filteredFacets(values, sourceText: CaptureSourceText.text(for: item))
+    }
+
+    static func filteredFacets(_ values: [String], sourceText: String) -> [String] {
+        guard !hasAISignal(text: sourceText) else { return values }
+        return values.filter { !isWeakAIName($0) }
+    }
+
+    static func filteredCircuitNames(_ values: [String], item: LightbulbItem) -> [String] {
+        filteredCircuitNames(values, sourceText: CaptureSourceText.text(for: item))
+    }
+
+    static func filteredCircuitNames(_ values: [String], sourceText: String) -> [String] {
+        guard !hasAISignal(text: sourceText) else { return values }
+        return values.filter { !isWeakAIName($0) }
+    }
+
+    static func allowsCircuitName(_ name: String, item: LightbulbItem) -> Bool {
+        allowsCircuitName(name, sourceText: CaptureSourceText.text(for: item))
+    }
+
+    static func allowsCircuitName(_ name: String, sourceText: String) -> Bool {
+        !isWeakAIName(name) || hasAISignal(text: sourceText)
+    }
+
+    static func isWeakAIName(_ name: String) -> Bool {
+        let normalizedName = normalized(name)
+        return weakAINames.contains(normalizedName) || TagNormalizer.areSimilar(normalizedName, "ai")
+    }
+
+    private static let aiEvidencePhrases = [
+        "ai",
+        "artificial intelligence",
+        "machine learning",
+        "machine intelligence",
+        "llm",
+        "large language model",
+        "chatgpt",
+        "openai",
+        "claude",
+        "gemini",
+        "foundation model",
+        "foundation models",
+        "generative ai",
+        "neural network",
+        "prompt engineering",
+        "apple intelligence"
+    ]
+
+    private static let weakAINames: Set<String> = Set(aiEvidencePhrases.map { TagNormalizer.normalized($0) })
+
+    private static func normalized(_ value: String) -> String {
+        TagNormalizer.normalized(value)
+    }
+
+    private static func containsAnyPhrase(in text: String, phrases: [String]) -> Bool {
+        phrases.contains { phrase in
+            let normalizedPhrase = normalized(phrase)
+            guard !normalizedPhrase.isEmpty else { return false }
+            return text.range(
+                of: #"(^|\W)\#(NSRegularExpression.escapedPattern(for: normalizedPhrase))(\W|$)"#,
+                options: .regularExpression
+            ) != nil
+        }
     }
 }
 

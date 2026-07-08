@@ -1250,38 +1250,50 @@ final class LightbulbStore {
             existingCircuits: activeCircuits
         )
         guard let refreshedIndex = items.firstIndex(where: { $0.id == itemID }) else { return }
+        let sanitizedDraft = sanitizedEnrichmentDraft(draft, for: items[refreshedIndex])
 
-        let entityTagIDs = resolveTagIDs(for: draft.extractedEntities, type: .entity)
-        let topicTagIDs = resolveTagIDs(for: draft.suggestedTopics, type: .topic)
+        let entityTagIDs = resolveTagIDs(for: sanitizedDraft.extractedEntities, type: .entity)
+        let topicTagIDs = resolveTagIDs(for: sanitizedDraft.suggestedTopics, type: .topic)
         let entityNames = names(for: entityTagIDs)
         let topicNames = names(for: topicTagIDs)
 
-        items[refreshedIndex].generatedTitle = draft.generatedTitle
-        items[refreshedIndex].generatedSummary = draft.generatedSummary
-        items[refreshedIndex].generatedTags = resolveKeywordNames(draft.generatedTags)
+        items[refreshedIndex].generatedTitle = sanitizedDraft.generatedTitle
+        items[refreshedIndex].generatedSummary = sanitizedDraft.generatedSummary
+        items[refreshedIndex].generatedTags = resolveKeywordNames(sanitizedDraft.generatedTags)
         items[refreshedIndex].extractedEntities = entityNames
         items[refreshedIndex].suggestedTopics = topicNames
-        items[refreshedIndex].captureKind = draft.captureKind
-        items[refreshedIndex].captureIntent = draft.captureIntent
-        items[refreshedIndex].timeSensitivity = draft.timeSensitivity
-        items[refreshedIndex].enrichmentConfidence = draft.confidence
+        items[refreshedIndex].captureKind = sanitizedDraft.captureKind
+        items[refreshedIndex].captureIntent = sanitizedDraft.captureIntent
+        items[refreshedIndex].timeSensitivity = sanitizedDraft.timeSensitivity
+        items[refreshedIndex].enrichmentConfidence = sanitizedDraft.confidence
         items[refreshedIndex].entityTagIDs = entityTagIDs
         items[refreshedIndex].topicTagIDs = topicTagIDs
         updateMeaningVector(forItemAt: refreshedIndex)
-        applyCircuitSuggestions(draft: draft, itemIndex: refreshedIndex)
-        items[refreshedIndex].enrichmentState = draft.status
-        items[refreshedIndex].enrichmentMessage = draft.statusMessage
+        applyCircuitSuggestions(draft: sanitizedDraft, itemIndex: refreshedIndex)
+        items[refreshedIndex].enrichmentState = sanitizedDraft.status
+        items[refreshedIndex].enrichmentMessage = sanitizedDraft.statusMessage
         items[refreshedIndex].updatedAt = .now
         items[refreshedIndex].provenance.append(
             ProvenanceFact(
-                label: draft.usedFoundationModels ? "AI Path" : "AI Fallback",
-                value: draft.usedFoundationModels ? "Apple Foundation Models" : "Local deterministic enrichment",
+                label: sanitizedDraft.usedFoundationModels ? "AI Path" : "AI Fallback",
+                value: sanitizedDraft.usedFoundationModels ? "Apple Foundation Models" : "Local deterministic enrichment",
                 inferred: true
             )
         )
         reconcileTagsWithItems()
         rebuildRelationships()
         try? save()
+    }
+
+    private func sanitizedEnrichmentDraft(_ draft: EnrichmentDraft, for item: LightbulbItem) -> EnrichmentDraft {
+        var sanitized = draft
+        sanitized.generatedTags = CaptureFacetHeuristics.filteredFacets(draft.generatedTags, item: item)
+        sanitized.suggestedTopics = CaptureFacetHeuristics.filteredFacets(draft.suggestedTopics, item: item)
+        sanitized.suggestedCircuitNames = CaptureFacetHeuristics.filteredCircuitNames(draft.suggestedCircuitNames, item: item)
+        if !CaptureFacetHeuristics.allowsCircuitName(draft.proposedCircuitName, item: item) {
+            sanitized.proposedCircuitName = ""
+        }
+        return sanitized
     }
 
     private func processCapturedItem(itemID: UUID) async {
@@ -1605,6 +1617,11 @@ final class LightbulbStore {
         item: LightbulbItem,
         draftConfidence: Double
     ) -> CircuitAssignmentDecision {
+        if CaptureFacetHeuristics.isWeakAIName(candidate.name),
+           !CaptureFacetHeuristics.hasAISignal(item: item) {
+            return CircuitAssignmentDecision(tier: .low, confidence: 0)
+        }
+
         let nameMatch = candidate.circuitID.flatMap(circuit(id:)).map { circuitNameEvidence(circuit: $0, item: item) } ?? 0
         let facetMatch = candidate.circuitID.flatMap(circuit(id:)).map { facetEvidence(circuit: $0, item: item) } ?? facetEvidence(name: candidate.name, item: item)
         let listMatch = candidate.kind == .list && CaptureListHeuristics.matchesListCircuit(named: candidate.name, item: item) ? 0.95 : 0
@@ -1651,6 +1668,10 @@ final class LightbulbStore {
     }
 
     private func circuitNameEvidence(circuit: LightbulbCircuit, item: LightbulbItem) -> Double {
+        if CaptureFacetHeuristics.isWeakAIName(circuit.name),
+           !CaptureFacetHeuristics.hasAISignal(item: item) {
+            return 0
+        }
         let normalizedText = TagNormalizer.normalized(item.searchableText)
         let candidates = [circuit.name] + circuit.aliases
         guard candidates.contains(where: { containsCircuitPhrase($0, inNormalizedText: normalizedText) }) else {
@@ -1664,6 +1685,10 @@ final class LightbulbStore {
     }
 
     private func facetEvidence(name: String, item: LightbulbItem) -> Double {
+        if CaptureFacetHeuristics.isWeakAIName(name),
+           !CaptureFacetHeuristics.hasAISignal(item: item) {
+            return 0
+        }
         let values = item.suggestedTopics + item.generatedTags + item.extractedEntities
         guard values.contains(where: { TagNormalizer.areSimilar($0, name) }) else { return 0 }
         return isGenericCircuitName(name) ? 0.72 : 0.78

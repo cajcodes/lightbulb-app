@@ -68,17 +68,18 @@ struct EnrichmentService: Sendable {
             if title.isEmpty || summary.isEmpty {
                 return fallback
             }
+            let sourceText = CaptureSourceText.text(for: item)
             return EnrichmentDraft(
                 generatedTitle: title,
                 generatedSummary: summary,
-                generatedTags: cleanedList(parsed.tags, fallback: fallback.generatedTags),
+                generatedTags: cleanedFacetList(parsed.tags, fallback: fallback.generatedTags, sourceText: sourceText),
                 extractedEntities: cleanedList(parsed.entities, fallback: fallback.extractedEntities),
-                suggestedTopics: cleanedList(parsed.topics, fallback: fallback.suggestedTopics),
+                suggestedTopics: cleanedFacetList(parsed.topics, fallback: fallback.suggestedTopics, sourceText: sourceText),
                 captureKind: normalizedProfileValue(parsed.captureKind, fallback: fallback.captureKind),
                 captureIntent: normalizedProfileValue(parsed.captureIntent, fallback: fallback.captureIntent),
                 timeSensitivity: normalizedProfileValue(parsed.timeSensitivity, fallback: fallback.timeSensitivity),
-                suggestedCircuitNames: cleanedList(parsed.existingCircuits, fallback: []),
-                proposedCircuitName: normalizedOptionalValue(parsed.proposedCircuit, fallback: ""),
+                suggestedCircuitNames: cleanedCircuitList(parsed.existingCircuits, fallback: [], sourceText: sourceText),
+                proposedCircuitName: cleanedCircuitName(parsed.proposedCircuit, sourceText: sourceText),
                 confidence: min(1, max(0, parsed.confidence)),
                 status: .complete,
                 statusMessage: "Enriched with Apple Foundation Models on this device.",
@@ -131,12 +132,15 @@ struct EnrichmentService: Sendable {
         let entities = extractEntities(from: [item.rawText, item.userNotes, attachmentText].joined(separator: " "))
         let tags = resolvedKeywords(Array(tokens.prefix(8)), existingTags: existingTags)
         let resolvedTopics = resolve(topics, as: .topic, existingTags: existingTags)
+        let sourceText = CaptureSourceText.text(for: item)
+        let filteredTags = CaptureFacetHeuristics.filteredFacets(tags, sourceText: sourceText)
+        let filteredTopics = CaptureFacetHeuristics.filteredFacets(resolvedTopics, sourceText: sourceText)
         let resolvedEntities = resolve(entities, as: .entity, existingTags: existingTags)
         let kind = inferKind(from: text, hasAttachments: !item.attachments.isEmpty)
         let intent = inferIntent(from: text)
         let circuitNames = inferCircuitNames(
             from: text,
-            topics: resolvedTopics,
+            topics: filteredTopics,
             intent: intent,
             existingCircuits: existingCircuits
         )
@@ -151,9 +155,9 @@ struct EnrichmentService: Sendable {
         return EnrichmentDraft(
             generatedTitle: title.isEmpty ? "Untitled Lightbulb" : title,
             generatedSummary: summary,
-            generatedTags: tags.isEmpty ? ["capture"] : tags,
+            generatedTags: filteredTags.isEmpty ? ["capture"] : filteredTags,
             extractedEntities: resolvedEntities,
-            suggestedTopics: resolvedTopics,
+            suggestedTopics: filteredTopics,
             captureKind: kind,
             captureIntent: intent,
             timeSensitivity: inferTimeSensitivity(from: text),
@@ -265,6 +269,9 @@ struct EnrichmentService: Sendable {
         let candidateCircuits = relevantCircuitNames(for: item, existingCircuits: existingCircuits)
             .prefix(12)
             .joined(separator: "\n")
+        let aiGuidance = CaptureFacetHeuristics.hasAISignal(item: item)
+            ? "AI-related tags and circuits are allowed because the source explicitly mentions AI."
+            : "Do not use AI, OpenAI, ChatGPT, LLM, or machine-learning tags or circuits unless the source explicitly mentions them."
 
         return """
         Existing entity tags:
@@ -278,6 +285,7 @@ struct EnrichmentService: Sendable {
 
         Prefer exact or near-match existing tags above. If an existing tag applies, return its exact name in Entities or Topics.
         Treat topics/entities as evidence. Only put durable project, list, story, research, or recurring contexts in Existing Circuits or Proposed Circuit.
+        \(aiGuidance)
 
         Raw text:
         \(item.rawText)
@@ -299,6 +307,30 @@ struct EnrichmentService: Sendable {
             .filter { !$0.isEmpty && !$0.localizedCaseInsensitiveContains("none") }
         let unique = Array(NSOrderedSet(array: cleaned)) as? [String] ?? cleaned
         return unique.isEmpty ? fallback : unique
+    }
+
+    private func cleanedFacetList(_ values: [String], fallback: [String], sourceText: String) -> [String] {
+        let cleaned = values
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.localizedCaseInsensitiveContains("none") }
+        let filtered = CaptureFacetHeuristics.filteredFacets(cleaned, sourceText: sourceText)
+        let unique = Array(NSOrderedSet(array: filtered)) as? [String] ?? filtered
+        return unique.isEmpty ? CaptureFacetHeuristics.filteredFacets(fallback, sourceText: sourceText) : unique
+    }
+
+    private func cleanedCircuitList(_ values: [String], fallback: [String], sourceText: String) -> [String] {
+        let cleaned = values
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.localizedCaseInsensitiveContains("none") }
+        let filtered = CaptureFacetHeuristics.filteredCircuitNames(cleaned, sourceText: sourceText)
+        let unique = Array(NSOrderedSet(array: filtered)) as? [String] ?? filtered
+        return unique.isEmpty ? fallback : unique
+    }
+
+    private func cleanedCircuitName(_ value: String, sourceText: String) -> String {
+        let cleaned = normalizedOptionalValue(value, fallback: "")
+        guard CaptureFacetHeuristics.allowsCircuitName(cleaned, sourceText: sourceText) else { return "" }
+        return cleaned
     }
 
     private func resolve(_ values: [String], as type: LightbulbTagType, existingTags: [LightbulbTag]) -> [String] {
@@ -481,7 +513,11 @@ struct EnrichmentService: Sendable {
         let candidates = existingCircuits
             .filter { !$0.isArchived && !$0.isProposed }
             .filter { circuit in
-                ([circuit.name] + circuit.aliases).contains { containsPhrase($0, inNormalizedText: normalizedText) } ||
+                if CaptureFacetHeuristics.isWeakAIName(circuit.name),
+                   !CaptureFacetHeuristics.hasAISignal(item: item) {
+                    return false
+                }
+                return ([circuit.name] + circuit.aliases).contains { containsPhrase($0, inNormalizedText: normalizedText) } ||
                     values.contains { TagNormalizer.areSimilar($0, circuit.name) }
             }
             .map(\.name)
@@ -534,7 +570,8 @@ struct EnrichmentService: Sendable {
             topics.append("todo")
         }
 
-        return Array(NSOrderedSet(array: topics)) as? [String] ?? topics
+        let uniqueTopics = Array(NSOrderedSet(array: topics)) as? [String] ?? topics
+        return CaptureFacetHeuristics.filteredFacets(uniqueTopics, sourceText: text)
     }
 
     private func frequentTerms(near tokenSet: Set<String>, allItems: [LightbulbItem]) -> [String] {

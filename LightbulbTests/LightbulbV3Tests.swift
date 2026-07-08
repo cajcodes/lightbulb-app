@@ -65,6 +65,58 @@ final class LightbulbV3Tests: XCTestCase {
 
         XCTAssertTrue(CaptureListHeuristics.hasGrocerySignal(item: item))
         XCTAssertTrue(CaptureListHeuristics.matchesListCircuit(named: "Groceries", item: item))
+
+        let bareBeans = LightbulbItem(
+            rawText: "beans",
+            generatedSummary: "Saved observation of the word 'beans'.",
+            generatedTags: ["ai", "beans"],
+            suggestedTopics: ["ai"],
+            captureKind: "observation",
+            captureIntent: "remember"
+        )
+        XCTAssertTrue(CaptureListHeuristics.hasGrocerySignal(item: bareBeans))
+        XCTAssertTrue(CaptureListHeuristics.matchesListCircuit(named: "Groceries", item: bareBeans))
+    }
+
+    @MainActor
+    func testWeakAIFacetsRequireExplicitAISourceEvidence() {
+        let beans = LightbulbItem(
+            rawText: "beans",
+            generatedSummary: "Saved observation of the word 'beans'.",
+            generatedTags: ["ai", "beans"],
+            suggestedTopics: ["ai"]
+        )
+        XCTAssertFalse(CaptureFacetHeuristics.hasAISignal(item: beans))
+        XCTAssertEqual(CaptureFacetHeuristics.filteredFacets(["ai", "beans"], item: beans), ["beans"])
+        XCTAssertFalse(CaptureFacetHeuristics.allowsCircuitName("ai", item: beans))
+
+        let prompt = LightbulbItem(rawText: "ChatGPT prompt for meal planning")
+        XCTAssertTrue(CaptureFacetHeuristics.hasAISignal(item: prompt))
+        XCTAssertEqual(CaptureFacetHeuristics.filteredFacets(["ai", "prompt"], item: prompt), ["ai", "prompt"])
+        XCTAssertTrue(CaptureFacetHeuristics.allowsCircuitName("AI", item: prompt))
+    }
+
+    @MainActor
+    func testLocalEnrichmentDoesNotReuseAITopicForBeans() {
+        let service = EnrichmentService()
+        let draft = service.makeLocalDraft(
+            for: LightbulbItem(rawText: "beans"),
+            allItems: [],
+            existingTags: [
+                LightbulbTag(name: "ai", type: .topic, isFavorite: true, usageCount: 20)
+            ],
+            existingCircuits: [
+                LightbulbCircuit(name: "Groceries", kind: .list),
+                LightbulbCircuit(name: "ai")
+            ],
+            statusMessage: "test"
+        )
+
+        XCTAssertFalse(draft.generatedTags.contains { TagNormalizer.areSimilar($0, "ai") })
+        XCTAssertFalse(draft.suggestedTopics.contains { TagNormalizer.areSimilar($0, "ai") })
+        XCTAssertTrue(draft.suggestedTopics.contains { TagNormalizer.areSimilar($0, "groceries") })
+        XCTAssertTrue(draft.suggestedCircuitNames.contains { TagNormalizer.areSimilar($0, "Groceries") })
+        XCTAssertFalse(draft.suggestedCircuitNames.contains { TagNormalizer.areSimilar($0, "ai") })
     }
 
     @MainActor
